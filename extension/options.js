@@ -57,7 +57,7 @@ async function renderLog() {
     const tr = document.createElement('tr');
     tr.className = e.action === 'alert' ? (e.tier === 'hot' ? 'hot' : 'alert') : '';
     const result = e.action === 'alert' ? `${e.tier === 'hot' ? '🔥' : '✅'} alert${e.sent === false ? ' (send failed)' : ''}` : 'skip';
-    [new Date(e.t).toLocaleTimeString(), result, e.title, e.qty, e.place, e.age, e.reason].forEach(v => {
+    [new Date(e.t).toLocaleTimeString(), result, e.title, e.qty, e.place, e.age, e.reason, e.via].forEach(v => {
       const td = document.createElement('td');
       td.textContent = v ?? '';
       tr.append(td);
@@ -67,14 +67,18 @@ async function renderLog() {
 }
 
 async function renderPage() {
-  const { lastPage: p } = await chrome.storage.local.get('lastPage');
+  const { lastPage: p, stats = {} } = await chrome.storage.local.get(['lastPage', 'stats']);
+  const n = k => stats[k] || 0;
+  $('stats').textContent = `Page loads with leads: ${n('ok_visible')} on screen, ${n('ok_hidden')} in background · `
+    + `without leads: ${n('empty_visible')} on screen, ${n('empty_hidden')} in background · `
+    + `leads arrived via page ${n('via_page')}, xhr ${n('via_xhr')}, fetch ${n('via_fetch')}, live push ${n('via_push')}`;
   if (!p) return;
-  $('page').textContent = `${new Date(p.t).toLocaleTimeString()} · ${p.problem ? '⚠️ ' + p.problem : `✅ ${p.count} leads on page (tab: ${p.tab ?? '?'}, IndiaMART says: ${p.code ?? '?'} ${p.message ?? ''})`} · ${p.url}`;
+  $('page').textContent = `${new Date(p.t).toLocaleTimeString()} · ${p.problem ? '⚠️ ' + p.problem : `✅ ${p.count} leads received (via ${p.source})`} · ${p.url}${p.diag ? ' · Diagnostics: ' + JSON.stringify(p.diag) : ''}`;
 }
 
 chrome.storage.onChanged.addListener(ch => {
   if (ch.log) renderLog();
-  if (ch.lastPage) renderPage();
+  if (ch.lastPage || ch.stats) renderPage();
 });
 load();
 renderLog();

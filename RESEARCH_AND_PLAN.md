@@ -137,6 +137,12 @@ What I'll confirm from these:
 - Run for 3–7 days and tune the rules until the "would buy" list is the list you would have picked by hand.
 - **Done when:** 0 wrong-product matches over 2 days, and you agree with the list.
 
+**Found in IndiaMART's page code (5 Dec):**
+- **How the page gets its leads:** the live page usually loads its list **after opening**, from `seller.indiamart.com/blreact/` (`getBLDisplayData`, `getMoreLeadsData`, …). Only some page loads include `window.__BL_DATA__` in the HTML itself.
+- **Live push of new leads:** the page has a real-time connection (`wss://imchat.indiamart.com/ws`, XMPP, shared with the page through `BroadcastChannel("WebSocketChannel")`). On the **Recent** tab, new leads arrive through it and are added to the top of the list (`displayListingDataRealTime`), with no reload.
+- **Plan change:** the watcher captures all three sources and logs which one delivered each lead ("Via" column). If pushes reliably bring every new lead, page reloads can drop from every 10 s to an occasional safety refresh. That makes it faster *and* far less likely to hit the rate limit. This is gap G9, in a better form than the email-alert idea.
+- **Purchase URL (for Phase 2):** `/blreact/contactBuyNow`.
+
 ### Phase 2: Auto-buy with guards
 - Click Contact Buyer Now on matches, handle the confirm dialogs, read the revealed contact, log the outcome (bought / sold out / failed).
 - Guards, all **fail-closed** (missing or unclear data means don't buy):

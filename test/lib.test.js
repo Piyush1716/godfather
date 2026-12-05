@@ -86,16 +86,34 @@ test('Recent tab page: same data format, ages in minutes, nothing stale alerts',
   assert.ok(rl.every(l => decide(l, DEFAULTS).action === 'skip'));
 });
 
-test('page hook keeps the lead data after the page deletes it', async () => {
+test('page hook captures leads from page data, fetched lists and live pushes', async () => {
+  const lead = { ETO_OFR_ID: '42', ETO_OFR_TITLE: 'Agate slices' };
   globalThis.window = globalThis;
   globalThis.document = new EventTarget();
+  globalThis.location = { href: 'https://seller.indiamart.com/bltxn/?pref=recent' };
+  globalThis.fetch = async () => new Response(JSON.stringify({ Response: { Data: { DisplayList: [lead] } } }));
+  let channel; // stand-in for IndiaMART's push channel
+  globalThis.BroadcastChannel = class { constructor(name) { assert.equal(name, 'WebSocketChannel'); channel = this; } };
+  globalThis.Document = class { get visibilityState() { return 'hidden'; } get hidden() { return true; } };
+  const got = [];
+  document.addEventListener('blw:data', e => got.push(JSON.parse(e.detail)));
   await import('../extension/page-hook.js');
-  window.__BL_DATA__ = { response: { DisplayList: [1, 2] } }; // what IndiaMART's inline script does
-  delete window.__BL_DATA__; // what the page appears to do after rendering
-  let got = '';
-  document.addEventListener('blw:data', e => { got = e.detail; }, { once: true });
-  document.dispatchEvent(new CustomEvent('blw:get'));
-  assert.deepEqual(JSON.parse(got).response.DisplayList, [1, 2]);
+  const doc = new Document(); // a background tab, as IndiaMART's code would see it
+  assert.equal(doc.visibilityState, 'visible');
+  assert.equal(doc.hidden, false);
+
+  window.__BL_DATA__ = { response: { DisplayList: [lead] } }; // inline page data, before content.js is ready
+  delete window.__BL_DATA__;
+  assert.equal(got.length, 0); // held until content.js says ready
+  document.dispatchEvent(new CustomEvent('blw:ready'));
+  await fetch('/blreact/getBLDisplayData');
+  await new Promise(r => setTimeout(r, 20));
+  channel.onmessage({ data: '<message><body>{&quot;DisplayList&quot;:[{&quot;ETO_OFR_ID&quot;:&quot;42&quot;}]}</body></message>' });
+  channel.onmessage({ data: '<presence/>' }); // unrelated chat traffic is ignored
+
+  assert.deepEqual(got.map(g => g.source), ['page', 'fetch', 'push']);
+  assert.ok(got.every(g => JSON.parse(g.json).response.DisplayList[0].ETO_OFR_ID === '42'));
+  assert.equal(typeof globalThis.data, 'undefined'); // nothing leaks into the page's globals
 });
 
 test('nextDelay keeps profiles on their own staggered slots', () => {

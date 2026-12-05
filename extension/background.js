@@ -1,4 +1,4 @@
-import { DEFAULTS, extractBlData, normalizeLead, decide, formatAlert, nextDelay, telegram, esc } from './lib.js';
+import { DEFAULTS, normalizeLead, decide, formatAlert, nextDelay, telegram, esc } from './lib.js';
 
 const BL_URL = 'https://seller.indiamart.com/bltxn/*';
 const get = async k => (await chrome.storage.local.get(k))[k];
@@ -20,19 +20,26 @@ chrome.alarms.onAlarm.addListener(a => {
   if (a.name.startsWith('reload:')) reloadTab(+a.name.slice(7));
 });
 
-async function onScan({ json, text }, tab) {
+async function onScan({ json, source, diag, visible }, tab) {
   const s = await settings();
   if (!s.enabled) return;
   let data = null, problem = '';
-  if (!json && !text) problem = 'no lead data found on the page';
+  if (!json) problem = 'no lead data found on the page';
   else {
-    try { data = json ? JSON.parse(json) : extractBlData(text); } catch { /* reported below */ }
+    try { data = JSON.parse(json); } catch { /* reported below */ }
     if (!data) problem = 'lead data found but could not be read';
   }
-  await chrome.storage.local.set({ lastPage: { t: Date.now(), url: tab.url, problem, code: data?.response?.CODE, message: data?.response?.MESSAGE, count: data?.response?.DisplayList?.length ?? 0, tab: data?.activeToggle } });
+  // Counters to learn how often loads come back empty, and whether tab visibility matters.
+  const { stats = {}, lastScanAt = 0 } = await chrome.storage.local.get(['stats', 'lastScanAt']);
+  const bump = k => { stats[k] = (stats[k] || 0) + 1; };
+  if (source === 'push') bump('via_push');
+  else { bump(`${problem ? 'empty' : 'ok'}_${visible || '?'}`); if (!problem) bump('via_' + source); }
+  await chrome.storage.local.set({ stats, lastPage: { t: Date.now(), url: tab.url, problem, source, visible, count: data?.response?.DisplayList?.length ?? 0, diag } });
   if (problem) {
-    await warn(s, 'nodata', `⚠️ BuyLeads: ${problem}.\nPage: ${esc(tab.url)}\nLogged out, or IndiaMART changed the page? Retrying every minute.`);
-    return schedule(tab.id, 60_000);
+    // One empty load is common; only warn, and slow down, once nothing has worked for 3 minutes.
+    const stale = Date.now() - lastScanAt > 3 * 60_000;
+    if (stale) await warn(s, 'nodata', `⚠️ BuyLeads: ${problem} for 3+ minutes.\nPage: ${esc(tab.url)}\nLogged out, or IndiaMART changed the page? Retrying every minute.${diag ? `\nDiagnostics: ${esc(JSON.stringify(diag))}` : ''}`);
+    return schedule(tab.id, stale ? 60_000 : nextDelay(s.refreshSec, s.slotSec, Date.now()));
   }
   const list = Array.isArray(data.response?.DisplayList) ? data.response.DisplayList : []; // no new leads is normal, not an error
   if (data.rateLimit?.isActive) {
@@ -51,8 +58,9 @@ async function onScan({ json, text }, tab) {
     let d = decide(lead, s);
     // On the very first scan every lead is "new"; only alert those we know are fresh.
     if (d.action === 'alert' && firstRun && lead.ageMin == null) d = { action: 'skip', reason: 'first scan, age unknown' };
-    if (d.action === 'alert') d.sent = await telegram(s.tgToken, s.tgChatId, formatAlert(lead, d, s, tab.url));
-    log.unshift({ t: now, id: lead.id, title: lead.title, age: lead.ageText, qty: lead.qty?.text || '', place: [lead.city, lead.state].filter(Boolean).join(', '), ...d });
+    // shortcut: "via" line is for diagnosing data sources; drop it once the source question is settled
+    if (d.action === 'alert') d.sent = await telegram(s.tgToken, s.tgChatId, formatAlert(lead, d, s, tab.url) + `\n📡 via ${source}`);
+    log.unshift({ t: now, id: lead.id, title: lead.title, age: lead.ageText, qty: lead.qty?.text || '', place: [lead.city, lead.state].filter(Boolean).join(', '), via: source, ...d });
   }
   const ids = Object.keys(seen);
   if (ids.length > 5000) ids.sort((a, b) => seen[a] - seen[b]).slice(0, ids.length - 5000).forEach(id => delete seen[id]);

@@ -1,16 +1,35 @@
-// Runs on the BuyLeads page: hands the page's lead data to the background, reloads when told.
+// Runs on the BuyLeads page: forwards every lead capture from page-hook.js to the background,
+// and reloads the page when the background says so.
 let lastInput = 0;
 for (const ev of ['mousedown', 'keydown', 'touchstart']) { // scrolling deliberately does not pause
   addEventListener(ev, () => { lastInput = Date.now(); }, { capture: true, passive: true });
 }
 
-// Ask page-hook.js (page world) for its copy of window.__BL_DATA__; the event round-trip is synchronous.
-let json = '';
-document.addEventListener('blw:data', e => { json = e.detail; }, { once: true });
-document.dispatchEvent(new CustomEvent('blw:get'));
-// Fallback: the inline script, in case it is still in the page.
-const script = json ? null : [...document.scripts].find(s => s.textContent.includes('window.__BL_DATA__='));
-chrome.runtime.sendMessage({ type: 'scan', json, text: script ? script.textContent : null });
+let gotData = false;
+document.addEventListener('blw:data', e => {
+  try {
+    const { json, source } = JSON.parse(e.detail);
+    gotData = true;
+    chrome.runtime.sendMessage({ type: 'scan', json, source, visible: document.visibilityState });
+  } catch { /* malformed capture */ }
+});
+document.dispatchEvent(new CustomEvent('blw:ready')); // hands over anything captured before we attached
+
+// No lead data 20 s after load: report what the page looks like so the cause can be pinned down.
+setTimeout(() => {
+  if (gotData) return;
+  let hook = null;
+  document.addEventListener('blw:diagdata', e => { hook = JSON.parse(e.detail); }, { once: true });
+  document.dispatchEvent(new CustomEvent('blw:diag'));
+  const diag = {
+    visible: document.visibilityState, // was the tab on screen while it loaded?
+    cards: (document.body?.innerText.match(/Contact Buyer Now/gi) || []).length, // leads shown on the page
+    hook: hook || 'did not reply',
+    title: document.title.slice(0, 60),
+    chrome: navigator.userAgent.match(/Chrome\/(\d+)/)?.[1],
+  };
+  chrome.runtime.sendMessage({ type: 'scan', json: '', diag, visible: diag.visible });
+}, 20000);
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg.type !== 'reload') return;
