@@ -77,6 +77,27 @@ test('alert text is valid Telegram HTML and carries the key facts', () => {
   assert.ok(msg.length < 4096);
 });
 
+test('Recent tab page: same data format, ages in minutes, nothing stale alerts', () => {
+  const recent = extractBlData(readFileSync(new URL('../BuyLeads-recent.html', import.meta.url), 'utf8'));
+  assert.equal(recent.landingPage, 'Recent');
+  const rl = recent.response.DisplayList.map(normalizeLead);
+  assert.equal(rl.length, 20);
+  assert.equal(rl[0].ageMin, 25); // "25 mins ago", newest first
+  assert.ok(rl.every(l => decide(l, DEFAULTS).action === 'skip'));
+});
+
+test('page hook keeps the lead data after the page deletes it', async () => {
+  globalThis.window = globalThis;
+  globalThis.document = new EventTarget();
+  await import('../extension/page-hook.js');
+  window.__BL_DATA__ = { response: { DisplayList: [1, 2] } }; // what IndiaMART's inline script does
+  delete window.__BL_DATA__; // what the page appears to do after rendering
+  let got = '';
+  document.addEventListener('blw:data', e => { got = e.detail; }, { once: true });
+  document.dispatchEvent(new CustomEvent('blw:get'));
+  assert.deepEqual(JSON.parse(got).response.DisplayList, [1, 2]);
+});
+
 test('nextDelay keeps profiles on their own staggered slots', () => {
   assert.equal(nextDelay(10, 0, 1_000_000_002_000), 8000);
   assert.equal(nextDelay(10, 5, 1_000_000_002_000), 3000);

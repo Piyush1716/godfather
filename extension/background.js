@@ -1,4 +1,4 @@
-import { DEFAULTS, extractBlData, normalizeLead, decide, formatAlert, nextDelay, telegram } from './lib.js';
+import { DEFAULTS, extractBlData, normalizeLead, decide, formatAlert, nextDelay, telegram, esc } from './lib.js';
 
 const BL_URL = 'https://seller.indiamart.com/bltxn/*';
 const get = async k => (await chrome.storage.local.get(k))[k];
@@ -11,7 +11,7 @@ chrome.runtime.onStartup.addListener(() => chrome.alarms.create('heartbeat', { p
 // Scans are serialised so two tabs can't race on the seen-list and double-alert.
 let queue = Promise.resolve();
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg.type === 'scan' && sender.tab) queue = queue.then(() => onScan(msg.text, sender.tab)).catch(e => console.error('scan failed', e));
+  if (msg.type === 'scan' && sender.tab) queue = queue.then(() => onScan(msg, sender.tab)).catch(e => console.error('scan failed', e));
   if (msg.type === 'kick') reloadAll();
 });
 
@@ -20,15 +20,21 @@ chrome.alarms.onAlarm.addListener(a => {
   if (a.name.startsWith('reload:')) reloadTab(+a.name.slice(7));
 });
 
-async function onScan(text, tab) {
+async function onScan({ json, text }, tab) {
   const s = await settings();
   if (!s.enabled) return;
-  let data = null;
-  try { data = text && extractBlData(text); } catch { /* treated as no data below */ }
-  if (!Array.isArray(data?.response?.DisplayList)) {
-    await warn(s, 'nodata', '⚠️ BuyLeads page has no lead data. Logged out, or IndiaMART changed the page? Retrying every minute.');
+  let data = null, problem = '';
+  if (!json && !text) problem = 'no lead data found on the page';
+  else {
+    try { data = json ? JSON.parse(json) : extractBlData(text); } catch { /* reported below */ }
+    if (!data) problem = 'lead data found but could not be read';
+  }
+  await chrome.storage.local.set({ lastPage: { t: Date.now(), url: tab.url, problem, code: data?.response?.CODE, message: data?.response?.MESSAGE, count: data?.response?.DisplayList?.length ?? 0, tab: data?.activeToggle } });
+  if (problem) {
+    await warn(s, 'nodata', `⚠️ BuyLeads: ${problem}.\nPage: ${esc(tab.url)}\nLogged out, or IndiaMART changed the page? Retrying every minute.`);
     return schedule(tab.id, 60_000);
   }
+  const list = Array.isArray(data.response?.DisplayList) ? data.response.DisplayList : []; // no new leads is normal, not an error
   if (data.rateLimit?.isActive) {
     const sec = (+data.rateLimit.retryAfterSeconds || 900) + 60;
     await warn(s, 'ratelimit', `⛔ IndiaMART rate limit hit. Pausing ${Math.ceil(sec / 60)} min.`);
@@ -38,7 +44,7 @@ async function onScan(text, tab) {
   const now = Date.now();
   const { seen = {}, log = [], warned = {} } = await chrome.storage.local.get(['seen', 'log', 'warned']);
   const firstRun = Object.keys(seen).length === 0;
-  for (const raw of data.response.DisplayList) {
+  for (const raw of list) {
     const lead = normalizeLead(raw);
     if (!lead.id || seen[lead.id]) continue;
     seen[lead.id] = now;

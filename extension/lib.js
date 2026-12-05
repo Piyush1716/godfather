@@ -148,7 +148,7 @@ export function isPriorityState(state, s) {
   return s.priorityStates.some(p => String(p).trim() && (norm(p).includes(b) || b.includes(norm(p))));
 }
 
-const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 export function formatAlert(lead, d, s, url) {
   const tick = b => (b ? '✅' : '❌');

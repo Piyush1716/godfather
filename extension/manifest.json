@@ -7,6 +7,7 @@
   "host_permissions": ["https://seller.indiamart.com/*", "https://api.telegram.org/*"],
   "background": { "service_worker": "background.js", "type": "module" },
   "content_scripts": [
+    { "matches": ["https://seller.indiamart.com/bltxn/*"], "js": ["page-hook.js"], "run_at": "document_start", "world": "MAIN" },
     { "matches": ["https://seller.indiamart.com/bltxn/*"], "js": ["content.js"], "run_at": "document_idle" }
   ],
   "action": { "default_title": "BuyLead Watcher settings" },

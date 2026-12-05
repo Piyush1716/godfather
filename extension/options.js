@@ -66,6 +66,16 @@ async function renderLog() {
   }));
 }
 
-chrome.storage.onChanged.addListener(ch => ch.log && renderLog());
+async function renderPage() {
+  const { lastPage: p } = await chrome.storage.local.get('lastPage');
+  if (!p) return;
+  $('page').textContent = `${new Date(p.t).toLocaleTimeString()} · ${p.problem ? '⚠️ ' + p.problem : `✅ ${p.count} leads on page (tab: ${p.tab ?? '?'}, IndiaMART says: ${p.code ?? '?'} ${p.message ?? ''})`} · ${p.url}`;
+}
+
+chrome.storage.onChanged.addListener(ch => {
+  if (ch.log) renderLog();
+  if (ch.lastPage) renderPage();
+});
 load();
 renderLog();
+renderPage();
