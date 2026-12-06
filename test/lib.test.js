@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DEFAULTS, extractBlData, normalizeLead, decide, parseAge, parseQty, nextDelay, formatAlert, isPriorityState } from '../extension/lib.js';
+import { DEFAULTS, extractBlData, normalizeLead, decide, parseAge, parseQty, nextDelay, formatAlert, formatHealth, isPriorityState } from '../extension/lib.js';
 
 // Fixture: the BuyLeads page saved from the real account (Relevant tab, 5 Dec 2026).
 const html = readFileSync(new URL('../BuyLeads.html', import.meta.url), 'utf8');
@@ -72,9 +72,21 @@ test('alert text is valid Telegram HTML and carries the key facts', () => {
   const msg = formatAlert(lead, decide(lead, DEFAULTS), DEFAULTS, 'https://seller.indiamart.com/bltxn/?pref=recent');
   assert.match(msg, /Tree &lt;300&gt; &amp; beads/);
   assert.match(msg, /HOT LEAD/);
-  assert.match(msg, /Raigad, Maharashtra ⭐/);
+  assert.match(msg, /Raigad, Maharashtra <b>\(PRIORITY STATE\)<\/b>/);
   assert.match(msg, /49 requirements/);
+  assert.doesNotMatch(msg, /\p{Extended_Pictographic}/u);
+  // Every tag opened is closed, or Telegram rejects the whole message.
+  for (const t of ['b', 'i', 'u', 'code', 'blockquote', 'a']) {
+    assert.equal(msg.split(`<${t}>`).length + msg.split(`<${t} `).length - 2, msg.split(`</${t}>`).length - 1, t);
+  }
   assert.ok(msg.length < 4096);
+});
+
+test('health message is short and counts the window', () => {
+  const now = 10 * 3600_000;
+  const log = [{ t: now - 5 * 60_000, action: 'alert' }, { t: now - 50 * 60_000, action: 'skip' }, { t: now - 90 * 60_000, action: 'alert' }];
+  const msg = formatHealth(log, now - 60 * 60_000, now - 30_000, now);
+  assert.match(msg, /last 60 min: <code>2<\/code> new leads, <code>1<\/code> alerts · page read just now/);
 });
 
 test('Recent tab page: same data format, ages in minutes, nothing stale alerts', () => {

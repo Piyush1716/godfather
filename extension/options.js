@@ -2,7 +2,7 @@ import { DEFAULTS, telegram } from './lib.js';
 
 const $ = id => document.getElementById(id);
 const LISTS = ['keywords', 'skipWords', 'priorityStates'];
-const NUMS = ['refreshSec', 'slotSec', 'maxAgeMin', 'minQtyPieces', 'hotQtyPieces'];
+const NUMS = ['refreshSec', 'slotSec', 'maxAgeMin', 'minQtyPieces', 'hotQtyPieces', 'healthMin'];
 const BOOLS = ['enabled', 'allowExport'];
 const TEXTS = ['tgToken', 'tgChatId'];
 const status = msg => { $('status').textContent = msg; setTimeout(() => ($('status').textContent = ''), 4000); };
@@ -47,8 +47,12 @@ $('findChat').onclick = async () => {
 
 $('test').onclick = async () => {
   const s = read();
-  const ok = await telegram(s.tgToken, s.tgChatId, '✅ <b>BuyLead Watcher connected.</b>\nMatching leads will arrive here.');
-  status(ok ? 'Test alert sent ✓' : 'Failed: check token and chat ID');
+  const savedId = async () => (await chrome.storage.local.get('settings')).settings?.tgChatId;
+  const before = await savedId();
+  const err = await telegram(s.tgToken, s.tgChatId, '<b>BuyLead Watcher connected.</b>\n<i>Matching leads will arrive here.</i>');
+  const after = await savedId();
+  if (after !== before) $('tgChatId').value = after; // Telegram moved the group to a new ID
+  status(err ? `Failed: ${err}` : 'Test alert sent ✓ (alerts use the saved chat ID: click Save if you changed it)');
 };
 
 async function renderLog() {
@@ -56,7 +60,7 @@ async function renderLog() {
   $('log').replaceChildren(...log.slice(0, 150).map(e => {
     const tr = document.createElement('tr');
     tr.className = e.action === 'alert' ? (e.tier === 'hot' ? 'hot' : 'alert') : '';
-    const result = e.action === 'alert' ? `${e.tier === 'hot' ? '🔥' : '✅'} alert${e.sent === false ? ' (send failed)' : ''}` : 'skip';
+    const result = e.action === 'alert' ? `${e.tier === 'hot' ? '🔥' : '✅'} alert${e.sent === false ? ` (send failed${e.sendError ? ': ' + e.sendError : ''})` : ''}` : 'skip';
     [new Date(e.t).toLocaleTimeString(), result, e.title, e.qty, e.place, e.age, e.reason, e.via].forEach(v => {
       const td = document.createElement('td');
       td.textContent = v ?? '';

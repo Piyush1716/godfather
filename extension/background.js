@@ -1,4 +1,4 @@
-import { DEFAULTS, normalizeLead, decide, formatAlert, nextDelay, telegram, esc } from './lib.js';
+import { DEFAULTS, normalizeLead, decide, formatAlert, formatHealth, nextDelay, telegram, esc } from './lib.js';
 
 const BL_URL = 'https://seller.indiamart.com/bltxn/*';
 const get = async k => (await chrome.storage.local.get(k))[k];
@@ -38,13 +38,13 @@ async function onScan({ json, source, diag, visible }, tab) {
   if (problem) {
     // One empty load is common; only warn, and slow down, once nothing has worked for 3 minutes.
     const stale = Date.now() - lastScanAt > 3 * 60_000;
-    if (stale) await warn(s, 'nodata', `⚠️ BuyLeads: ${problem} for 3+ minutes.\nPage: ${esc(tab.url)}\nLogged out, or IndiaMART changed the page? Retrying every minute.${diag ? `\nDiagnostics: ${esc(JSON.stringify(diag))}` : ''}`);
+    if (stale) await warn(s, 'nodata', `<b>WARNING:</b> ${esc(problem)} for 3+ min. <i>Logged out? Retrying every minute.</i>`);
     return schedule(tab.id, stale ? 60_000 : nextDelay(s.refreshSec, s.slotSec, Date.now()));
   }
   const list = Array.isArray(data.response?.DisplayList) ? data.response.DisplayList : []; // no new leads is normal, not an error
   if (data.rateLimit?.isActive) {
     const sec = (+data.rateLimit.retryAfterSeconds || 900) + 60;
-    await warn(s, 'ratelimit', `⛔ IndiaMART rate limit hit. Pausing ${Math.ceil(sec / 60)} min.`);
+    await warn(s, 'ratelimit', `<b>RATE LIMIT:</b> IndiaMART blocked reloads. Pausing <code>${Math.ceil(sec / 60)} min</code>.`);
     return schedule(tab.id, sec * 1000);
   }
 
@@ -59,13 +59,16 @@ async function onScan({ json, source, diag, visible }, tab) {
     // On the very first scan every lead is "new"; only alert those we know are fresh.
     if (d.action === 'alert' && firstRun && lead.ageMin == null) d = { action: 'skip', reason: 'first scan, age unknown' };
     // shortcut: "via" line is for diagnosing data sources; drop it once the source question is settled
-    if (d.action === 'alert') d.sent = await telegram(s.tgToken, s.tgChatId, formatAlert(lead, d, s, tab.url) + `\n📡 via ${source}`);
+    if (d.action === 'alert') {
+      d.sendError = await telegram(s.tgToken, s.tgChatId, formatAlert(lead, d, s, tab.url) + `\n<i>via ${source}</i>`);
+      d.sent = !d.sendError;
+    }
     log.unshift({ t: now, id: lead.id, title: lead.title, age: lead.ageText, qty: lead.qty?.text || '', place: [lead.city, lead.state].filter(Boolean).join(', '), via: source, ...d });
   }
   const ids = Object.keys(seen);
   if (ids.length > 5000) ids.sort((a, b) => seen[a] - seen[b]).slice(0, ids.length - 5000).forEach(id => delete seen[id]);
   await chrome.storage.local.set({ seen, log: log.slice(0, 300), lastScanAt: now, warned: {} });
-  if (Object.keys(warned).length) await telegram(s.tgToken, s.tgChatId, '✅ BuyLead Watcher is reading leads again.');
+  if (Object.keys(warned).length) await telegram(s.tgToken, s.tgChatId, '<b>RECOVERED:</b> reading leads again.');
   schedule(tab.id, nextDelay(s.refreshSec, s.slotSec, now));
 }
 
@@ -100,10 +103,19 @@ async function reloadAll() {
 async function heartbeat() {
   const s = await settings();
   if (!s.enabled) return;
-  const idle = Date.now() - ((await get('lastScanAt')) || 0);
-  if (idle < 3 * 60_000) return;
+  const now = Date.now();
+  const { lastScanAt = 0, lastHealthAt = 0, log = [] } = await chrome.storage.local.get(['lastScanAt', 'lastHealthAt', 'log']);
+  const idle = now - lastScanAt;
+  if (idle < 3 * 60_000) {
+    if (!s.healthMin) return;
+    // The first healthy check only starts the clock, so installing or restarting doesn't send a ping.
+    if (!lastHealthAt) return chrome.storage.local.set({ lastHealthAt: now });
+    if (now - lastHealthAt < s.healthMin * 60_000) return;
+    await chrome.storage.local.set({ lastHealthAt: now });
+    return telegram(s.tgToken, s.tgChatId, formatHealth(log, lastHealthAt, lastScanAt, now));
+  }
   const tabs = await chrome.tabs.query({ url: BL_URL });
-  if (!tabs.length) return warn(s, 'notab', '⚠️ No BuyLeads tab is open (closed, or logged out). The watcher is not running.');
+  if (!tabs.length) return warn(s, 'notab', '<b>STOPPED:</b> no BuyLeads tab open <i>(closed or logged out)</i>.');
   tabs.forEach(t => chrome.tabs.reload(t.id)); // restart a stalled loop
-  if (idle > 10 * 60_000) await warn(s, 'stale', '⚠️ No leads read for 10+ minutes. Check the BuyLeads tab and that the PC is awake.');
+  if (idle > 10 * 60_000) await warn(s, 'stale', '<b>STALLED:</b> no page read for 10+ min. <i>Check the BuyLeads tab and that the PC is awake.</i>');
 }

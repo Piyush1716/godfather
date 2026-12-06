@@ -28,6 +28,7 @@ export const DEFAULTS = {
   ],
   tgToken: '',
   tgChatId: '',
+  healthMin: 10, // "still running" message every N minutes; 0 = off
 };
 
 // Cut the JSON object out of `window.__BL_DATA__={...};` (other code follows it in the same <script>).
@@ -150,31 +151,45 @@ export function isPriorityState(state, s) {
 
 export const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+// Telegram HTML: <b> for the facts that decide a call, <code> to highlight values, <i> for secondary text.
 export function formatAlert(lead, d, s, url) {
-  const tick = b => (b ? '✅' : '❌');
-  const where = lead.countryIso && lead.countryIso !== 'IN'
-    ? `🌍 ${[lead.city, lead.country].filter(Boolean).join(', ')} (export)`
-    : `📍 ${[lead.city, lead.state].filter(Boolean).join(', ')}${isPriorityState(lead.state, s) ? ' ⭐ priority state' : ''}`;
   const b = lead.buyer;
+  const exp = lead.countryIso && lead.countryIso !== 'IN';
+  const place = [lead.city, exp ? lead.country : lead.state].filter(Boolean).join(', ') || 'not given';
+  const tag = exp ? ' <b>(EXPORT)</b>' : isPriorityState(lead.state, s) ? ' <b>(PRIORITY STATE)</b>' : '';
+  const verified = [lead.gst && 'GST', lead.mobile && 'Mobile', lead.email && 'Email', lead.whatsapp && 'WhatsApp'].filter(Boolean);
+  const cat = esc(lead.category) + (lead.parentCategory && lead.parentCategory !== lead.category ? ' › ' + esc(lead.parentCategory) : '');
   const lines = [
-    d.tier === 'hot' ? `🔥 <b>HOT LEAD</b> (${esc(d.reason)})` : '✅ <b>New matching lead</b>',
-    `<b>${esc(lead.title)}</b>`,
-    `🏷 ${esc(lead.category)}${lead.parentCategory && lead.parentCategory !== lead.category ? ' › ' + esc(lead.parentCategory) : ''}`,
-    `📦 Qty: ${esc(lead.qty?.text || 'not given')}${lead.orderValue ? `  ·  💰 ${esc(lead.orderValue)}` : ''}`,
-    esc(where),
-    `🕒 ${esc(lead.ageText || 'age unknown')}`,
-    `👤 GST ${tick(lead.gst)} · Mobile ${tick(lead.mobile)} · Email ${tick(lead.email)} · WhatsApp ${tick(lead.whatsapp)}`,
+    d.tier === 'hot' ? `<b>HOT LEAD</b> · <i>${esc(d.reason)}</i>` : '<b>NEW LEAD</b>',
+    `<b><u>${esc(lead.title)}</u></b>`,
+    `<i>${cat}</i>`,
+    '',
+    `<b>Qty:</b> <code>${esc(lead.qty?.text || 'not given')}</code>${lead.orderValue ? `   <b>Value:</b> <code>${esc(lead.orderValue)}</code>` : ''}`,
+    `<b>Location:</b> ${esc(place)}${tag}`,
+    `<b>Posted:</b> ${esc(lead.ageText || 'unknown')}`,
+    `<b>Verified:</b> ${verified.length ? verified.join(', ') : '<i>nothing</i>'}${lead.gst ? '' : ' · <i>no GST</i>'}`,
   ];
-  const extra = [lead.memberSince && `Member ${lead.memberSince}`, lead.bizType].filter(Boolean).join(' · ');
-  if (extra) lines.push(`🏢 ${esc(extra)}`);
-  if (b.requirements != null) lines.push(`📊 Buyer history: ${+b.requirements || 0} requirements · ${+b.calls || 0} seller calls · ${+b.replies || 0} replies`);
-  if (b.buysAlso) lines.push(`🛒 Also buys: ${esc(b.buysAlso.slice(0, 100))}`);
-  if (lead.specs.length) lines.push(`🔎 ${esc(lead.specs.map(([k, v]) => `${k}: ${v}`).join(' · ').slice(0, 350))}`);
-  if (lead.desc) lines.push(`📝 ${esc(lead.desc.slice(0, 300))}`);
-  if (lead.hasAttachment) lines.push('📎 Buyer attached a photo');
-  lines.push(`🎯 Keyword "${esc(d.keyword)}" · ID ${esc(lead.id)}`);
-  if (url) lines.push(`🔗 <a href="${esc(url)}">Open BuyLeads</a>`);
+  const buyer = [
+    lead.memberSince && `member ${lead.memberSince}`, lead.bizType,
+    b.requirements != null && `${+b.requirements || 0} requirements, ${+b.calls || 0} seller calls, ${+b.replies || 0} replies`,
+  ].filter(Boolean);
+  if (buyer.length) lines.push(`<b>Buyer:</b> ${esc(buyer.join(' · '))}`);
+  if (b.buysAlso) lines.push(`<b>Also buys:</b> ${esc(b.buysAlso.slice(0, 100))}`);
+  if (lead.specs.length) lines.push(`<b>Details:</b> ${esc(lead.specs.map(([k, v]) => `${k}: ${v}`).join(' · ').slice(0, 350))}`);
+  if (lead.desc) lines.push(`<blockquote>${esc(lead.desc.slice(0, 300))}</blockquote>`);
+  if (lead.hasAttachment) lines.push('<i>Buyer attached a photo</i>');
+  lines.push('', `<i>Keyword "${esc(d.keyword)}" · ID ${esc(lead.id)}</i>`);
+  if (url) lines.push(`<a href="${esc(url)}"><b>Open BuyLeads</b></a>`);
   return lines.join('\n');
+}
+
+// Short "still running" message for the periodic health check.
+export function formatHealth(log, since, lastScanAt, now) {
+  const recent = log.filter(e => e.t >= since);
+  const alerts = recent.filter(e => e.action === 'alert').length;
+  const mins = Math.round((now - since) / 60_000);
+  const ago = Math.floor((now - lastScanAt) / 60_000);
+  return `<b>Watcher OK</b> · last ${mins} min: <code>${recent.length}</code> new leads, <code>${alerts}</code> alerts · page read ${ago ? ago + ' min ago' : 'just now'}`;
 }
 
 // ms until this profile's next reload slot: slots repeat every refreshSec, offset by slotSec,
@@ -187,16 +202,26 @@ export function nextDelay(refreshSec, slotSec, now) {
   return wait;
 }
 
+// Returns '' when sent, otherwise Telegram's error text.
 export async function telegram(token, chatId, html) {
-  if (!token || !chatId) return false;
+  if (!token || !chatId) return 'bot token or chat ID not set';
   try {
     const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true }),
     });
-    return r.ok;
+    if (r.ok) return '';
+    const j = await r.json().catch(() => ({}));
+    // A group upgraded to a supergroup gets a new ID: save it and resend there.
+    const newId = j.parameters?.migrate_to_chat_id;
+    if (newId) {
+      const { settings = {} } = await chrome.storage.local.get('settings');
+      await chrome.storage.local.set({ settings: { ...settings, tgChatId: String(newId) } });
+      return telegram(token, String(newId), html);
+    }
+    return j.description || `HTTP ${r.status}`;
   } catch {
-    return false;
+    return 'could not reach Telegram';
   }
 }

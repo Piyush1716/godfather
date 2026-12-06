@@ -50,6 +50,7 @@
   <label>Bot token <input type="password" id="tgToken" placeholder="from @BotFather"></label>
   <label>Chat ID <input type="text" id="tgChatId"> <button id="findChat">Find my chat ID</button></label>
   <div class="hint">Send any message to your bot in Telegram first, then click "Find my chat ID".</div>
+  <label>Send a short "Watcher OK" message every <input type="number" id="healthMin" min="0"> minutes <span class="hint">(0 = off; problems are always reported)</span></label>
 </fieldset>
 
 <button id="save">Save</button><button id="test">Send test alert</button><span id="status"></span>
