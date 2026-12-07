@@ -3,7 +3,7 @@
 This extension watches your IndiaMART BuyLeads tab and sends matching leads to Telegram. It **never buys** anything.
 
 ## Install on a new laptop (one time)
-1. **[Download BuyLeadWatcher-Setup.bat](https://github.com/Piyush1716/godfather/raw/main/BuyLeadWatcher-Setup.bat)**. If Chrome says *"may be dangerous"*, click **Keep**.
+1. Open **[BuyLeadWatcher-Setup.bat](https://github.com/Piyush1716/godfather/blob/main/BuyLeadWatcher-Setup.bat)** and click the **download button** (the ↓ arrow at the top right of the code). If Chrome says *"may be dangerous"*, click **Keep**.
 2. Open the downloaded file. If Windows shows *"Windows protected your PC"*, click **More info**, then **Run anyway**.
 3. A black window downloads the extension. Then, in Chrome:
    1. Open `chrome://extensions` and turn on **Developer mode** (top right).

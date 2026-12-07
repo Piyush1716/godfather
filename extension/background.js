@@ -119,7 +119,7 @@ async function checkUpdate() {
     await chrome.storage.local.set({ updateTold: latest });
     const s = await settings();
     await telegram(s.tgToken, s.tgChatId, `<b>UPDATE:</b> BuyLead Watcher ${esc(latest)} is ready (you have ${esc(mine)}).\n`
-      + `1. Double-click <b>Update BuyLead Watcher</b> on your Desktop <i>(lost it? <a href="https://github.com/${UPDATE_REPO}/raw/main/BuyLeadWatcher-Setup.bat">download it</a>)</i>.\n`
+      + `1. Double-click <b>Update BuyLead Watcher</b> on your Desktop <i>(lost it? open <a href="https://github.com/${UPDATE_REPO}/blob/main/BuyLeadWatcher-Setup.bat">this page</a> and click the ↓ download button)</i>.\n`
       + `2. Open the watcher settings in Chrome and click <b>Reload</b>.`);
   } catch { /* offline or repo unreachable: try again next time */ }
 }
