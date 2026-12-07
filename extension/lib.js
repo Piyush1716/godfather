@@ -27,7 +27,8 @@ export const DEFAULTS = {
     'Tamil Nadu', 'Telangana', 'West Bengal', 'Madhya Pradesh', 'Kerala', 'Punjab', 'Haryana',
   ],
   tgToken: '',
-  tgChatId: '',
+  tgChatId: '', // warnings, health pings, updates (and leads when tgLeadChatId is empty)
+  tgLeadChatId: '', // lead alerts only, e.g. a team group
   healthMin: 10, // "still running" message every N minutes; 0 = off
 };
 
@@ -217,7 +218,8 @@ export async function telegram(token, chatId, html) {
     const newId = j.parameters?.migrate_to_chat_id;
     if (newId) {
       const { settings = {} } = await chrome.storage.local.get('settings');
-      await chrome.storage.local.set({ settings: { ...settings, tgChatId: String(newId) } });
+      for (const k of ['tgChatId', 'tgLeadChatId']) if (String(settings[k]) === String(chatId)) settings[k] = String(newId);
+      await chrome.storage.local.set({ settings });
       return telegram(token, String(newId), html);
     }
     return j.description || `HTTP ${r.status}`;

@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const LISTS = ['keywords', 'skipWords', 'priorityStates'];
 const NUMS = ['refreshSec', 'slotSec', 'maxAgeMin', 'minQtyPieces', 'hotQtyPieces', 'healthMin'];
 const BOOLS = ['enabled', 'allowExport'];
-const TEXTS = ['tgToken', 'tgChatId'];
+const TEXTS = ['tgToken', 'tgChatId', 'tgLeadChatId'];
 const status = msg => { $('status').textContent = msg; setTimeout(() => ($('status').textContent = ''), 4000); };
 
 async function load() {
@@ -47,12 +47,14 @@ $('findChat').onclick = async () => {
 
 $('test').onclick = async () => {
   const s = read();
-  const savedId = async () => (await chrome.storage.local.get('settings')).settings?.tgChatId;
-  const before = await savedId();
-  const err = await telegram(s.tgToken, s.tgChatId, '<b>BuyLead Watcher connected.</b>\n<i>Matching leads will arrive here.</i>');
-  const after = await savedId();
-  if (after !== before) $('tgChatId').value = after; // Telegram moved the group to a new ID
-  status(err ? `Failed: ${err}` : 'Test alert sent ✓ (alerts use the saved chat ID: click Save if you changed it)');
+  const saved = async () => (await chrome.storage.local.get('settings')).settings || {};
+  const before = await saved();
+  const lead = s.tgLeadChatId && s.tgLeadChatId !== s.tgChatId;
+  const err = await telegram(s.tgToken, s.tgChatId, `<b>BuyLead Watcher connected.</b>\n<i>${lead ? 'Warnings and status' : 'Matching leads'} will arrive here.</i>`)
+    || (lead && await telegram(s.tgToken, s.tgLeadChatId, '<b>BuyLead Watcher connected.</b>\n<i>Matching leads will arrive here.</i>').then(e => e && `lead chat: ${e}`));
+  const after = await saved();
+  ['tgChatId', 'tgLeadChatId'].forEach(k => { if (after[k] !== before[k]) $(k).value = after[k]; }); // Telegram moved a group to a new ID
+  status(err ? `Failed: ${err}` : 'Test alert sent ✓ (alerts use the saved chat IDs: click Save if you changed them)');
 };
 
 async function renderLog() {

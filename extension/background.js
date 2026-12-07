@@ -63,7 +63,7 @@ async function onScan({ json, source, diag, visible }, tab) {
     if (d.action === 'alert' && firstRun && lead.ageMin == null) d = { action: 'skip', reason: 'first scan, age unknown' };
     // shortcut: "via" line is for diagnosing data sources; drop it once the source question is settled
     if (d.action === 'alert') {
-      d.sendError = await telegram(s.tgToken, s.tgChatId, formatAlert(lead, d, s, tab.url) + `\n<i>via ${source}</i>`);
+      d.sendError = await telegram(s.tgToken, s.tgLeadChatId || s.tgChatId, formatAlert(lead, d, s, tab.url) + `\n<i>via ${source}</i>`);
       d.sent = !d.sendError;
     }
     log.unshift({ t: now, id: lead.id, title: lead.title, age: lead.ageText, qty: lead.qty?.text || '', place: [lead.city, lead.state].filter(Boolean).join(', '), via: source, ...d });

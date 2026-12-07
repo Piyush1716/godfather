@@ -53,7 +53,9 @@
   <h2 style="margin-top:0">Telegram</h2>
   <label>Bot token <input type="password" id="tgToken" placeholder="from @BotFather"></label>
   <label>Chat ID <input type="text" id="tgChatId"> <button id="findChat">Find my chat ID</button></label>
-  <div class="hint">Send any message to your bot in Telegram first, then click "Find my chat ID".</div>
+  <div class="hint">Send any message to your bot in Telegram first, then click "Find my chat ID". This chat gets warnings, health and update messages.</div>
+  <label>Lead alerts chat ID <input type="text" id="tgLeadChatId" placeholder="blank = same chat as above"></label>
+  <div class="hint">For a group, add the bot to the group first. Group IDs start with "-".</div>
   <label>Send a short "Watcher OK" message every <input type="number" id="healthMin" min="0"> minutes <span class="hint">(0 = off; problems are always reported)</span></label>
 </fieldset>
 

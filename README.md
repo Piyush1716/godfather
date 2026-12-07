@@ -19,6 +19,7 @@ Using several Chrome profiles? Do step 3 in each one, and choose the same folder
 2. Paste your bot token from @BotFather.
 3. In Telegram, send your bot any message (e.g. "hi").
 4. Back in the settings, click **Find my chat ID**, then **Save**, then **Send test alert**.
+5. Optional: to send lead alerts to a group, add the bot to the group and paste the group's ID (it starts with `-`) into **Lead alerts chat ID**. Warnings and status messages still go to the first chat.
 
 ## Run
 - Open the BuyLeads page and click the **Recent** tab. Check that the address bar shows `pref=recent`.
