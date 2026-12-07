@@ -134,3 +134,11 @@ test('nextDelay keeps profiles on their own staggered slots', () => {
   assert.equal(nextDelay(10, 0, 1_000_000_009_000), 11000); // too close to the slot: skip to the next one
   assert.equal(nextDelay(3, 0, 1_000_000_002_000), 8000); // below 10 s is clamped
 });
+
+import { isNewer } from '../extension/lib.js';
+test('version compare is numeric', () => {
+  assert.equal(isNewer('0.2.10', '0.2.9'), true);
+  assert.equal(isNewer('0.3', '0.2.9'), true);
+  assert.equal(isNewer('0.2.2', '0.2.2'), false);
+  assert.equal(isNewer('0.2.1', '0.2.2'), false);
+});

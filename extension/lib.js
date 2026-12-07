@@ -225,3 +225,16 @@ export async function telegram(token, chatId, html) {
     return 'could not reach Telegram';
   }
 }
+
+// GitHub repo the other laptops update from; BuyLeadWatcher-Setup.bat names the same repo.
+export const UPDATE_REPO = 'Piyush1716/godfather';
+
+// "0.3.0" vs "0.2.10": compares dotted numbers, not text.
+export function isNewer(a, b) {
+  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0, y = pb[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}

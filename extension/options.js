@@ -1,4 +1,4 @@
-import { DEFAULTS, telegram } from './lib.js';
+import { DEFAULTS, telegram, isNewer } from './lib.js';
 
 const $ = id => document.getElementById(id);
 const LISTS = ['keywords', 'skipWords', 'priorityStates'];
@@ -84,6 +84,16 @@ chrome.storage.onChanged.addListener(ch => {
   if (ch.log) renderLog();
   if (ch.lastPage || ch.stats) renderPage();
 });
+async function renderUpdate() {
+  const mine = chrome.runtime.getManifest().version;
+  const { updateAvailable } = await chrome.storage.local.get('updateAvailable');
+  $('ver').textContent = 'v' + mine;
+  $('updVer').textContent = updateAvailable;
+  $('update').hidden = !isNewer(updateAvailable, mine);
+}
+$('reload').onclick = () => chrome.runtime.reload(); // picks up the files the updater just replaced
+
 load();
+renderUpdate();
 renderLog();
 renderPage();

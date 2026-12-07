@@ -1,11 +1,14 @@
-import { DEFAULTS, normalizeLead, decide, formatAlert, formatHealth, nextDelay, telegram, esc } from './lib.js';
+import { DEFAULTS, normalizeLead, decide, formatAlert, formatHealth, nextDelay, telegram, esc, UPDATE_REPO, isNewer } from './lib.js';
 
 const BL_URL = 'https://seller.indiamart.com/bltxn/*';
 const get = async k => (await chrome.storage.local.get(k))[k];
 const settings = async () => ({ ...DEFAULTS, ...(await get('settings')) });
 
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
-chrome.runtime.onInstalled.addListener(() => chrome.alarms.create('heartbeat', { periodInMinutes: 1 }));
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.alarms.create('heartbeat', { periodInMinutes: 1 });
+  reloadAll(); // after an update the open BuyLeads tabs still run the old page scripts
+});
 chrome.runtime.onStartup.addListener(() => chrome.alarms.create('heartbeat', { periodInMinutes: 1 }));
 
 // Scans are serialised so two tabs can't race on the seen-list and double-alert.
@@ -16,7 +19,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 });
 
 chrome.alarms.onAlarm.addListener(a => {
-  if (a.name === 'heartbeat') heartbeat();
+  if (a.name === 'heartbeat') { heartbeat(); checkUpdate(); }
   if (a.name.startsWith('reload:')) reloadTab(+a.name.slice(7));
 });
 
@@ -98,6 +101,27 @@ async function reloadTab(tabId) {
 
 async function reloadAll() {
   for (const t of await chrome.tabs.query({ url: BL_URL })) chrome.tabs.reload(t.id);
+}
+
+// Every 6 h: is there a newer version in the public repo? Telegram says so once per version.
+async function checkUpdate() {
+  const { updateCheckAt = 0, updateTold } = await chrome.storage.local.get(['updateCheckAt', 'updateTold']);
+  if (Date.now() - updateCheckAt < 6 * 3600_000) return;
+  await chrome.storage.local.set({ updateCheckAt: Date.now() });
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${UPDATE_REPO}/main/extension/manifest.json`, { cache: 'no-store' });
+    const latest = String((await r.json()).version);
+    const mine = chrome.runtime.getManifest().version;
+    if (!isNewer(latest, mine)) return;
+    chrome.action.setBadgeText({ text: 'NEW' });
+    await chrome.storage.local.set({ updateAvailable: latest });
+    if (updateTold === latest) return;
+    await chrome.storage.local.set({ updateTold: latest });
+    const s = await settings();
+    await telegram(s.tgToken, s.tgChatId, `<b>UPDATE:</b> BuyLead Watcher ${esc(latest)} is ready (you have ${esc(mine)}).\n`
+      + `1. Double-click <b>Update BuyLead Watcher</b> on your Desktop <i>(lost it? <a href="https://github.com/${UPDATE_REPO}/raw/main/BuyLeadWatcher-Setup.bat">download it</a>)</i>.\n`
+      + `2. Open the watcher settings in Chrome and click <b>Reload</b>.`);
+  } catch { /* offline or repo unreachable: try again next time */ }
 }
 
 async function heartbeat() {
