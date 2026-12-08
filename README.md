@@ -23,7 +23,7 @@ Using several Chrome profiles? Do step 3 in each one, and choose the same folder
 
 ## Run
 - Open the BuyLeads page and click the **Recent** tab. Check that the address bar shows `pref=recent`.
-- Keep that tab open. It reloads every 10 s, and matching leads arrive in Telegram.
+- Keep that tab open. It reloads every 10 s, and every new lead arrives in Telegram, marked **HOT**, **MEDIUM** or **LOW**. LOW means your filters would skip it: no keyword, a skip word, too old, quantity too small, or export with export turned off.
 - The settings page has a **Recent decisions** table that shows every lead and why it alerted or was skipped. Use it to tune keywords and skip words.
 
 ## Updating

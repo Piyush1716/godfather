@@ -47,10 +47,20 @@ test('decisions on real leads', () => {
   assert.equal(tree.tier, 'hot'); // GST-verified buyer
   assert.match(decide(byTitle('Seven Chakra Tree'), s).reason, /^old/); // the real one is 4 hrs old
   assert.match(decide(fresh(byTitle('Natural Citrine')), s).reason, /qty 2 < 50/);
-  assert.equal(decide(fresh(byTitle('Magnetic Silver Heart')), s).reason, 'no keyword');
+  const silver = decide(fresh(byTitle('Magnetic Silver Heart')), s);
+  assert.equal(silver.reason, 'no keyword');
+  assert.equal(silver.tier, 'low'); // skipped leads are still sent, as LOW
   const agate = decide(fresh(byTitle('Black Agate Bead')), s);
   assert.equal(agate.action, 'alert');
-  assert.equal(agate.tier, 'match');
+  assert.equal(agate.tier, 'medium');
+});
+
+test('each tier has its own alert header; LOW shows why', () => {
+  const head = l => formatAlert(l, decide(l, DEFAULTS), DEFAULTS).split('\n')[0];
+  assert.match(head(fresh(byTitle('Seven Chakra Tree'))), /^<b>HOT LEAD<\/b> · <i>GST verified/);
+  assert.equal(head(fresh(byTitle('Black Agate Bead'))), '<b>MEDIUM LEAD</b>');
+  assert.equal(head(fresh(byTitle('Magnetic Silver Heart'))), '<b>LOW LEAD</b> · <i>no keyword</i>');
+  assert.match(formatAlert(fresh(byTitle('Magnetic Silver Heart')), { tier: 'low', reason: 'no keyword' }, DEFAULTS), /No keyword match/);
 });
 
 test('words match whole words only', () => {
@@ -84,9 +94,10 @@ test('alert text is valid Telegram HTML and carries the key facts', () => {
 
 test('health message is short and counts the window', () => {
   const now = 10 * 3600_000;
-  const log = [{ t: now - 5 * 60_000, action: 'alert' }, { t: now - 50 * 60_000, action: 'skip' }, { t: now - 90 * 60_000, action: 'alert' }];
+  const log = [{ t: now - 5 * 60_000, action: 'alert', tier: 'hot' }, { t: now - 6 * 60_000, action: 'alert', tier: 'medium' },
+    { t: now - 50 * 60_000, action: 'skip', tier: 'low' }, { t: now - 90 * 60_000, action: 'alert' }];
   const msg = formatHealth(log, now - 60 * 60_000, now - 30_000, now);
-  assert.match(msg, /last 60 min: <code>2<\/code> new leads, <code>1<\/code> alerts · page read just now/);
+  assert.match(msg, /last 60 min: <code>3<\/code> new leads \(hot <code>1<\/code>, medium <code>1<\/code>, low <code>1<\/code>\) · page read just now/);
 });
 
 test('Recent tab page: same data format, ages in minutes, nothing stale alerts', () => {

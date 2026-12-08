@@ -58,11 +58,11 @@ async function onScan({ json, source, diag, visible }, tab) {
     const lead = normalizeLead(raw);
     if (!lead.id || seen[lead.id]) continue;
     seen[lead.id] = now;
-    let d = decide(lead, s);
-    // On the very first scan every lead is "new"; only alert those we know are fresh.
-    if (d.action === 'alert' && firstRun && lead.ageMin == null) d = { action: 'skip', reason: 'first scan, age unknown' };
+    const d = decide(lead, s);
+    // Every new lead is sent (low ones too), except the first scan's backlog: there the whole page is "new".
+    const backlog = firstRun && !(lead.ageMin != null && lead.ageMin <= s.maxAgeMin);
     // shortcut: "via" line is for diagnosing data sources; drop it once the source question is settled
-    if (d.action === 'alert') {
+    if (!backlog) {
       d.sendError = await telegram(s.tgToken, s.tgLeadChatId || s.tgChatId, formatAlert(lead, d, s, tab.url) + `\n<i>via ${source}</i>`);
       d.sent = !d.sendError;
     }

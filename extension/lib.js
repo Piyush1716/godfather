@@ -129,7 +129,8 @@ export function normalizeLead(l) {
 const findWord = (text, list) => list.find(w => String(w).trim() && text.includes(norm(w)));
 
 export function decide(lead, s) {
-  const skip = reason => ({ action: 'skip', reason });
+  // Tiers: low = filters say skip (still sent, for review), medium = match, hot = match worth grabbing first.
+  const skip = reason => ({ action: 'skip', tier: 'low', reason });
   const skipText = norm([lead.title, lead.category, lead.desc, lead.qty?.text, ...lead.specs.map(([, v]) => v)].join(' '));
   const bad = findWord(skipText, s.skipWords);
   if (bad) return skip(`skip word "${bad}"`);
@@ -141,7 +142,7 @@ export function decide(lead, s) {
   const pcs = lead.qty?.pieces;
   if (pcs != null && pcs < s.minQtyPieces) return skip(`qty ${pcs} < ${s.minQtyPieces}`);
   const hotWhy = [pcs != null && pcs >= s.hotQtyPieces && `qty ${pcs}`, lead.gst && 'GST verified'].filter(Boolean);
-  return { action: 'alert', tier: hotWhy.length ? 'hot' : 'match', keyword: kw, reason: hotWhy.join(', ') || `matched "${kw}"` };
+  return { action: 'alert', tier: hotWhy.length ? 'hot' : 'medium', keyword: kw, reason: hotWhy.join(', ') || `matched "${kw}"` };
 }
 
 export function isPriorityState(state, s) {
@@ -161,7 +162,7 @@ export function formatAlert(lead, d, s, url) {
   const verified = [lead.gst && 'GST', lead.mobile && 'Mobile', lead.email && 'Email', lead.whatsapp && 'WhatsApp'].filter(Boolean);
   const cat = esc(lead.category) + (lead.parentCategory && lead.parentCategory !== lead.category ? ' › ' + esc(lead.parentCategory) : '');
   const lines = [
-    d.tier === 'hot' ? `<b>HOT LEAD</b> · <i>${esc(d.reason)}</i>` : '<b>NEW LEAD</b>',
+    d.tier === 'hot' ? `<b>HOT LEAD</b> · <i>${esc(d.reason)}</i>` : d.tier === 'low' ? `<b>LOW LEAD</b> · <i>${esc(d.reason)}</i>` : '<b>MEDIUM LEAD</b>',
     `<b><u>${esc(lead.title)}</u></b>`,
     `<i>${cat}</i>`,
     '',
@@ -179,7 +180,7 @@ export function formatAlert(lead, d, s, url) {
   if (lead.specs.length) lines.push(`<b>Details:</b> ${esc(lead.specs.map(([k, v]) => `${k}: ${v}`).join(' · ').slice(0, 350))}`);
   if (lead.desc) lines.push(`<blockquote>${esc(lead.desc.slice(0, 300))}</blockquote>`);
   if (lead.hasAttachment) lines.push('<i>Buyer attached a photo</i>');
-  lines.push('', `<i>Keyword "${esc(d.keyword)}" · ID ${esc(lead.id)}</i>`);
+  lines.push('', `<i>${d.keyword ? `Keyword "${esc(d.keyword)}"` : 'No keyword match'} · ID ${esc(lead.id)}</i>`);
   if (url) lines.push(`<a href="${esc(url)}"><b>Open BuyLeads</b></a>`);
   return lines.join('\n');
 }
@@ -187,10 +188,11 @@ export function formatAlert(lead, d, s, url) {
 // Short "still running" message for the periodic health check.
 export function formatHealth(log, since, lastScanAt, now) {
   const recent = log.filter(e => e.t >= since);
-  const alerts = recent.filter(e => e.action === 'alert').length;
+  const hot = recent.filter(e => e.tier === 'hot').length;
+  const low = recent.filter(e => e.action === 'skip').length;
   const mins = Math.round((now - since) / 60_000);
   const ago = Math.floor((now - lastScanAt) / 60_000);
-  return `<b>Watcher OK</b> · last ${mins} min: <code>${recent.length}</code> new leads, <code>${alerts}</code> alerts · page read ${ago ? ago + ' min ago' : 'just now'}`;
+  return `<b>Watcher OK</b> · last ${mins} min: <code>${recent.length}</code> new leads (hot <code>${hot}</code>, medium <code>${recent.length - hot - low}</code>, low <code>${low}</code>) · page read ${ago ? ago + ' min ago' : 'just now'}`;
 }
 
 // ms until this profile's next reload slot: slots repeat every refreshSec, offset by slotSec,
@@ -204,7 +206,7 @@ export function nextDelay(refreshSec, slotSec, now) {
 }
 
 // Returns '' when sent, otherwise Telegram's error text.
-export async function telegram(token, chatId, html) {
+export async function telegram(token, chatId, html, retried = false) {
   if (!token || !chatId) return 'bot token or chat ID not set';
   try {
     const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
@@ -221,6 +223,12 @@ export async function telegram(token, chatId, html) {
       for (const k of ['tgChatId', 'tgLeadChatId']) if (String(settings[k]) === String(chatId)) settings[k] = String(newId);
       await chrome.storage.local.set({ settings });
       return telegram(token, String(newId), html);
+    }
+    // Groups take ~20 messages/min; with every lead sent, bursts can hit that. Wait once and resend.
+    const wait = +j.parameters?.retry_after;
+    if (r.status === 429 && !retried && wait <= 20) {
+      await new Promise(ok => setTimeout(ok, wait * 1000));
+      return telegram(token, chatId, html, true);
     }
     return j.description || `HTTP ${r.status}`;
   } catch {

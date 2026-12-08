@@ -61,8 +61,9 @@ async function renderLog() {
   const { log = [] } = await chrome.storage.local.get('log');
   $('log').replaceChildren(...log.slice(0, 150).map(e => {
     const tr = document.createElement('tr');
-    tr.className = e.action === 'alert' ? (e.tier === 'hot' ? 'hot' : 'alert') : '';
-    const result = e.action === 'alert' ? `${e.tier === 'hot' ? '🔥' : '✅'} alert${e.sent === false ? ` (send failed${e.sendError ? ': ' + e.sendError : ''})` : ''}` : 'skip';
+    tr.className = e.tier === 'hot' ? 'hot' : e.action === 'alert' ? 'alert' : '';
+    const tier = e.tier === 'hot' ? '🔥 hot' : e.action === 'alert' ? '✅ medium' : 'low';
+    const result = tier + (e.sent === false ? ` (send failed${e.sendError ? ': ' + e.sendError : ''})` : e.sent ? '' : ' (not sent)');
     [new Date(e.t).toLocaleTimeString(), result, e.title, e.qty, e.place, e.age, e.reason, e.via].forEach(v => {
       const td = document.createElement('td');
       td.textContent = v ?? '';
