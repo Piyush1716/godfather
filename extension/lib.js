@@ -6,8 +6,7 @@ export const DEFAULTS = {
   slotSec: 0, // stagger offset when the same account runs in several Chrome profiles
   maxAgeMin: 10,
   minQtyPieces: 50,
-  hotQtyPieces: 100,
-  allowExport: true,
+  hotQtyPieces: 50,
   keywords: [
     'agate', 'khambhat', 'gemstone', 'semi precious', 'stone bead', 'crystal bead',
     'crystal tree', 'chakra tree', 'gemstone tree', 'crystal bracelet', 'stone bracelet',
@@ -21,10 +20,6 @@ export const DEFAULTS = {
     'used', 'second hand', 'scrap', 'repair', 'rent', 'rental', 'job', 'employment',
     'training', 'course', 'free sample', 'personal use', 'single piece', 'damaged',
     'waste material', 'alum',
-  ],
-  priorityStates: [
-    'Gujarat', 'Maharashtra', 'Rajasthan', 'Delhi', 'Uttar Pradesh', 'Karnataka',
-    'Tamil Nadu', 'Telangana', 'West Bengal', 'Madhya Pradesh', 'Kerala', 'Punjab', 'Haryana',
   ],
   tgToken: '',
   tgChatId: '', // warnings, health pings, updates (and leads when tgLeadChatId is empty)
@@ -137,18 +132,12 @@ export function decide(lead, s) {
   // Keywords only on title + category: the description often holds "buyer also searched for…" noise.
   const kw = findWord(norm(`${lead.title} ${lead.category}`), s.keywords);
   if (!kw) return skip('no keyword');
-  if (lead.countryIso && lead.countryIso !== 'IN' && !s.allowExport) return skip('export lead');
+  if (lead.countryIso && lead.countryIso !== 'IN') return skip('international lead'); // India only
   if (lead.ageMin != null && lead.ageMin > s.maxAgeMin) return skip(`old (${lead.ageText})`);
   const pcs = lead.qty?.pieces;
   if (pcs != null && pcs < s.minQtyPieces) return skip(`qty ${pcs} < ${s.minQtyPieces}`);
-  const hotWhy = [pcs != null && pcs >= s.hotQtyPieces && `qty ${pcs}`, lead.gst && 'GST verified'].filter(Boolean);
+  const hotWhy = [pcs != null && pcs >= s.hotQtyPieces && `qty ${pcs}`].filter(Boolean);
   return { action: 'alert', tier: hotWhy.length ? 'hot' : 'medium', keyword: kw, reason: hotWhy.join(', ') || `matched "${kw}"` };
-}
-
-export function isPriorityState(state, s) {
-  if (!String(state).trim()) return false;
-  const b = norm(state);
-  return s.priorityStates.some(p => String(p).trim() && (norm(p).includes(b) || b.includes(norm(p))));
 }
 
 export const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -156,10 +145,6 @@ export const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&l
 // Telegram HTML: <b> for the facts that decide a call, <code> to highlight values, <i> for secondary text.
 export function formatAlert(lead, d, s, url) {
   const b = lead.buyer;
-  const exp = lead.countryIso && lead.countryIso !== 'IN';
-  const place = [lead.city, exp ? lead.country : lead.state].filter(Boolean).join(', ') || 'not given';
-  const tag = exp ? ' <b>(EXPORT)</b>' : isPriorityState(lead.state, s) ? ' <b>(PRIORITY STATE)</b>' : '';
-  const verified = [lead.gst && 'GST', lead.mobile && 'Mobile', lead.email && 'Email', lead.whatsapp && 'WhatsApp'].filter(Boolean);
   const cat = esc(lead.category) + (lead.parentCategory && lead.parentCategory !== lead.category ? ' › ' + esc(lead.parentCategory) : '');
   const lines = [
     d.tier === 'hot' ? `<b>HOT LEAD</b> · <i>${esc(d.reason)}</i>` : d.tier === 'low' ? `<b>LOW LEAD</b> · <i>${esc(d.reason)}</i>` : '<b>MEDIUM LEAD</b>',
@@ -167,15 +152,8 @@ export function formatAlert(lead, d, s, url) {
     `<i>${cat}</i>`,
     '',
     `<b>Qty:</b> <code>${esc(lead.qty?.text || 'not given')}</code>${lead.orderValue ? `   <b>Value:</b> <code>${esc(lead.orderValue)}</code>` : ''}`,
-    `<b>Location:</b> ${esc(place)}${tag}`,
     `<b>Posted:</b> ${esc(lead.ageText || 'unknown')}`,
-    `<b>Verified:</b> ${verified.length ? verified.join(', ') : '<i>nothing</i>'}${lead.gst ? '' : ' · <i>no GST</i>'}`,
   ];
-  const buyer = [
-    lead.memberSince && `member ${lead.memberSince}`, lead.bizType,
-    b.requirements != null && `${+b.requirements || 0} requirements, ${+b.calls || 0} seller calls, ${+b.replies || 0} replies`,
-  ].filter(Boolean);
-  if (buyer.length) lines.push(`<b>Buyer:</b> ${esc(buyer.join(' · '))}`);
   if (b.buysAlso) lines.push(`<b>Also buys:</b> ${esc(b.buysAlso.slice(0, 100))}`);
   if (lead.specs.length) lines.push(`<b>Details:</b> ${esc(lead.specs.map(([k, v]) => `${k}: ${v}`).join(' · ').slice(0, 350))}`);
   if (lead.desc) lines.push(`<blockquote>${esc(lead.desc.slice(0, 300))}</blockquote>`);

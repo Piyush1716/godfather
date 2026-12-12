@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DEFAULTS, extractBlData, normalizeLead, decide, parseAge, parseQty, nextDelay, formatAlert, formatHealth, isPriorityState } from '../extension/lib.js';
+import { DEFAULTS, extractBlData, normalizeLead, decide, parseAge, parseQty, nextDelay, formatAlert, formatHealth } from '../extension/lib.js';
 
 // Fixture: the BuyLeads page saved from the real account (Relevant tab, 5 Dec 2026).
 const html = readFileSync(new URL('../BuyLeads.html', import.meta.url), 'utf8');
@@ -44,7 +44,11 @@ test('decisions on real leads', () => {
   assert.match(decide(fresh(byTitle('Alum Crystals')), s).reason, /alum/); // ammonium alum chemical, mis-filed as crystal
   const tree = decide(fresh(byTitle('Seven Chakra Tree')), s);
   assert.equal(tree.action, 'alert');
-  assert.equal(tree.tier, 'hot'); // GST-verified buyer
+  assert.equal(tree.tier, 'medium'); // GST alone no longer makes it hot
+  const qty = q => fresh({ ...byTitle('Black Agate Bead'), qty: parseQty(q) });
+  assert.equal(decide(qty('50 pcs'), s).tier, 'hot');
+  assert.equal(decide(qty('49 pcs'), s).tier, 'low');
+  assert.equal(decide({ ...qty('500 pcs'), countryIso: 'US' }, s).reason, 'international lead'); // India only
   assert.match(decide(byTitle('Seven Chakra Tree'), s).reason, /^old/); // the real one is 4 hrs old
   assert.match(decide(fresh(byTitle('Natural Citrine')), s).reason, /qty 2 < 50/);
   const silver = decide(fresh(byTitle('Magnetic Silver Heart')), s);
@@ -57,7 +61,7 @@ test('decisions on real leads', () => {
 
 test('each tier has its own alert header; LOW shows why', () => {
   const head = l => formatAlert(l, decide(l, DEFAULTS), DEFAULTS).split('\n')[0];
-  assert.match(head(fresh(byTitle('Seven Chakra Tree'))), /^<b>HOT LEAD<\/b> · <i>GST verified/);
+  assert.match(head(fresh({ ...byTitle('Seven Chakra Tree'), qty: parseQty('60 pcs') })), /^<b>HOT LEAD<\/b> · <i>qty 60/);
   assert.equal(head(fresh(byTitle('Black Agate Bead'))), '<b>MEDIUM LEAD</b>');
   assert.equal(head(fresh(byTitle('Magnetic Silver Heart'))), '<b>LOW LEAD</b> · <i>no keyword</i>');
   assert.match(formatAlert(fresh(byTitle('Magnetic Silver Heart')), { tier: 'low', reason: 'no keyword' }, DEFAULTS), /No keyword match/);
@@ -70,20 +74,12 @@ test('words match whole words only', () => {
   assert.match(decide({ ...lead, specs: [['Probable Requirement Type', 'Personal Use']] }, DEFAULTS).reason, /personal use/);
 });
 
-test('priority states', () => {
-  assert.ok(isPriorityState('Delhi', DEFAULTS));
-  assert.ok(isPriorityState('Tamil Nadu', DEFAULTS));
-  assert.ok(!isPriorityState('Assam', DEFAULTS));
-  assert.ok(!isPriorityState('', DEFAULTS));
-});
-
 test('alert text is valid Telegram HTML and carries the key facts', () => {
-  const lead = fresh({ ...byTitle('Seven Chakra Tree'), title: 'Tree <300> & beads' });
+  const lead = fresh({ ...byTitle('Seven Chakra Tree'), title: 'Tree <300> & beads', qty: parseQty('100 pcs') });
   const msg = formatAlert(lead, decide(lead, DEFAULTS), DEFAULTS, 'https://seller.indiamart.com/bltxn/?pref=recent');
   assert.match(msg, /Tree &lt;300&gt; &amp; beads/);
   assert.match(msg, /HOT LEAD/);
-  assert.match(msg, /Raigad, Maharashtra <b>\(PRIORITY STATE\)<\/b>/);
-  assert.match(msg, /49 requirements/);
+  assert.doesNotMatch(msg, /Location|Verified|Buyer:|Raigad/);
   assert.doesNotMatch(msg, /\p{Extended_Pictographic}/u);
   // Every tag opened is closed, or Telegram rejects the whole message.
   for (const t of ['b', 'i', 'u', 'code', 'blockquote', 'a']) {

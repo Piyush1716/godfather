@@ -1,9 +1,9 @@
 import { DEFAULTS, telegram, isNewer } from './lib.js';
 
 const $ = id => document.getElementById(id);
-const LISTS = ['keywords', 'skipWords', 'priorityStates'];
+const LISTS = ['keywords', 'skipWords'];
 const NUMS = ['refreshSec', 'slotSec', 'maxAgeMin', 'minQtyPieces', 'hotQtyPieces', 'healthMin'];
-const BOOLS = ['enabled', 'allowExport'];
+const BOOLS = ['enabled'];
 const TEXTS = ['tgToken', 'tgChatId', 'tgLeadChatId'];
 const status = msg => { $('status').textContent = msg; setTimeout(() => ($('status').textContent = ''), 4000); };
 

@@ -12,7 +12,7 @@
   input[type=number] { width: 70px; }
   input[type=text], input[type=password] { width: 360px; }
   textarea { width: 100%; height: 140px; font: 13px monospace; }
-  .cols { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .hint { color: #666; font-size: 12px; }
   button { padding: 6px 14px; margin-right: 6px; cursor: pointer; }
   #status { margin-left: 8px; font-weight: 600; }
@@ -40,14 +40,12 @@
   <div class="hint">Every new lead is sent to Telegram as HOT, MEDIUM or LOW. The rules below decide which.</div>
   <label>LOW if lead is older than <input type="number" id="maxAgeMin" min="1"> minutes</label>
   <label>LOW if quantity is in pieces and below <input type="number" id="minQtyPieces" min="0"> <span class="hint">(leads with no quantity are not marked LOW for it)</span></label>
-  <label>🔥 Hot if quantity ≥ <input type="number" id="hotQtyPieces" min="0"> pieces, or buyer is GST verified</label>
-  <label><input type="checkbox" id="allowExport"> Export (foreign) leads can be MEDIUM or HOT <span class="hint">(off = always LOW)</span></label>
+  <label>🔥 Hot if quantity ≥ <input type="number" id="hotQtyPieces" min="0"> pieces</label>
 </fieldset>
 
 <div class="cols">
   <div><h2>Keywords (one per line)</h2><textarea id="keywords"></textarea><div class="hint">Matched as whole words in the lead title and category. "stone" also matches "stones". No keyword = LOW.</div></div>
   <div><h2>Skip words</h2><textarea id="skipWords"></textarea><div class="hint">Lead is LOW if any appears in title, category, description or specs.</div></div>
-  <div><h2>Priority states ⭐</h2><textarea id="priorityStates"></textarea><div class="hint">Only marks the alert; doesn't filter.</div></div>
 </div>
 
 <fieldset>
