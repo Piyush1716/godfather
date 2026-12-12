@@ -1,9 +1,9 @@
-import { DEFAULTS, telegram, isNewer } from './lib.js';
+import { DEFAULTS, telegram, isNewer, buyLabel } from './lib.js';
 
 const $ = id => document.getElementById(id);
 const LISTS = ['keywords', 'skipWords'];
-const NUMS = ['refreshSec', 'slotSec', 'maxAgeMin', 'minQtyPieces', 'hotQtyPieces', 'healthMin'];
-const BOOLS = ['enabled'];
+const NUMS = ['refreshSec', 'slotSec', 'maxAgeMin', 'minQtyPieces', 'hotQtyPieces', 'healthMin', 'buyDailyCap'];
+const BOOLS = ['enabled', 'autoBuy', 'buyHot', 'buyMedium'];
 const TEXTS = ['tgToken', 'tgChatId', 'tgLeadChatId'];
 const status = msg => { $('status').textContent = msg; setTimeout(() => ($('status').textContent = ''), 4000); };
 
@@ -26,7 +26,10 @@ function read() {
 }
 
 $('save').onclick = async () => {
-  await chrome.storage.local.set({ settings: read() });
+  const s = read();
+  const before = (await chrome.storage.local.get('settings')).settings || {};
+  if (s.autoBuy && !before.autoBuy && !confirm(`Turn ON auto-buy?\n\nThe watcher will click "Contact Buyer Now" on ${s.buyHot && s.buyMedium ? 'HOT and MEDIUM' : s.buyMedium ? 'MEDIUM' : 'HOT'} leads and spend credits, up to ${s.buyDailyCap} a day.\nUse it in one Chrome profile only.`)) return;
+  await chrome.storage.local.set({ settings: s });
   chrome.runtime.sendMessage({ type: 'kick' }); // restart the reload loop with the new settings
   status('Saved ✓');
 };
@@ -61,9 +64,10 @@ async function renderLog() {
   const { log = [] } = await chrome.storage.local.get('log');
   $('log').replaceChildren(...log.slice(0, 150).map(e => {
     const tr = document.createElement('tr');
-    tr.className = e.tier === 'hot' ? 'hot' : e.action === 'alert' ? 'alert' : '';
+    tr.className = e.tier === 'hot' ? 'hot' : e.action === 'alert' ? 'alert' : e.action === 'ignore' ? 'ignored' : '';
     const tier = e.tier === 'hot' ? '🔥 hot' : e.action === 'alert' ? '✅ medium' : 'low';
-    const result = tier + (e.sent === false ? ` (send failed${e.sendError ? ': ' + e.sendError : ''})` : e.sent ? '' : ' (not sent)');
+    const result = e.action === 'ignore' ? 'catalog view – ignored'
+      : tier + (e.sent === false ? ` (send failed${e.sendError ? ': ' + e.sendError : ''})` : e.sent ? '' : ' (not sent)');
     [new Date(e.t).toLocaleTimeString(), result, e.title, e.qty, e.place, e.age, e.reason, e.via].forEach(v => {
       const td = document.createElement('td');
       td.textContent = v ?? '';
@@ -83,7 +87,28 @@ async function renderPage() {
   $('page').textContent = `${new Date(p.t).toLocaleTimeString()} · ${p.problem ? '⚠️ ' + p.problem : `✅ ${p.count} leads received (via ${p.source})`} · ${p.url}${p.diag ? ' · Diagnostics: ' + JSON.stringify(p.diag) : ''}`;
 }
 
+async function renderBuys() {
+  const { buys = [], buyState: st = {}, settings: cur } = await chrome.storage.local.get(['buys', 'buyState', 'settings']);
+  const s = { ...DEFAULTS, ...cur };
+  const count = st.day === new Date().toLocaleDateString('en-CA') ? st.count || 0 : 0;
+  $('buyStatus').textContent = !s.autoBuy ? (st.offReason ? `⛔ Auto-buy OFF: it stopped itself because ${st.offReason}. Check the BuyLeads tab, then tick it and Save.` : 'Auto-buy is OFF.')
+    : (st.pausedUntil || 0) > Date.now() ? `⏸ Auto-buy PAUSED until ${new Date(st.pausedUntil).toLocaleTimeString()} (IndiaMART is limiting purchases).`
+      : `🟢 Auto-buy ON · bought ${count}/${s.buyDailyCap} today.`;
+  $('buys').replaceChildren(...buys.map(b => {
+    const tr = document.createElement('tr');
+    tr.className = b.result === 'bought' ? 'bought' : b.result === 'missed' ? '' : 'failed';
+    [new Date(b.t).toLocaleString(), buyLabel(b.result), b.title, (b.msg || '') + (b.how ? ` (found by ${b.how})` : '')].forEach(v => {
+      const td = document.createElement('td');
+      td.textContent = v ?? '';
+      tr.append(td);
+    });
+    return tr;
+  }));
+}
+
 chrome.storage.onChanged.addListener(ch => {
+  if (ch.settings) $('autoBuy').checked = !!ch.settings.newValue?.autoBuy; // auto-buy may switch itself off
+  if (ch.buys || ch.buyState || ch.settings) renderBuys();
   if (ch.log) renderLog();
   if (ch.lastPage || ch.stats) renderPage();
 });
@@ -100,3 +125,4 @@ load();
 renderUpdate();
 renderLog();
 renderPage();
+renderBuys();

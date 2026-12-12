@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "BuyLead Watcher",
-  "version": "0.3.0",
-  "description": "Watches your IndiaMART BuyLeads page and sends matching leads to Telegram.",
+  "version": "0.4.0",
+  "description": "Watches your IndiaMART BuyLeads page, sends matching leads to Telegram, and can auto-buy them.",
   "permissions": ["storage", "alarms"],
   "host_permissions": ["https://seller.indiamart.com/*", "https://api.telegram.org/*"],
   "background": { "service_worker": "background.js", "type": "module" },

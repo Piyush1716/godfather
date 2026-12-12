@@ -31,9 +31,26 @@ setTimeout(() => {
   chrome.runtime.sendMessage({ type: 'scan', json: '', diag, visible: diag.visible });
 }, 20000);
 
+// Auto-buy: page-hook.js does the click (it can see the page's own data); we pass messages both ways.
+let buyingAt = 0;
+document.addEventListener('blw:buyreply', e => {
+  buyingAt = 0;
+  try { chrome.runtime.sendMessage({ type: 'buyreply', ...JSON.parse(e.detail) }); } catch { /* extension reloaded */ }
+});
+
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  if (msg.type === 'buy') {
+    document.addEventListener('blw:buyclick', e => {
+      const r = JSON.parse(e.detail);
+      if (r.ok) buyingAt = Date.now();
+      reply(r);
+    }, { once: true });
+    document.dispatchEvent(new CustomEvent('blw:buy', { detail: JSON.stringify({ id: msg.id, title: msg.title }) }));
+    return true; // the answer comes after the click
+  }
   if (msg.type !== 'reload') return;
   if (Date.now() - lastInput < 8000) return reply('busy'); // don't reload under a click or typing
+  if (Date.now() - buyingAt < 20000) return reply('busy'); // or while a purchase waits for IndiaMART's answer
   reply('ok');
   location.reload();
 });

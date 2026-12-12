@@ -1,4 +1,4 @@
-import { DEFAULTS, normalizeLead, decide, formatAlert, formatHealth, nextDelay, telegram, esc, UPDATE_REPO, isNewer } from './lib.js';
+import { DEFAULTS, normalizeLead, decide, formatAlert, formatHealth, nextDelay, telegram, esc, UPDATE_REPO, isNewer, buyBlock, readBuyReply, pickContact, formatBuy } from './lib.js';
 
 const BL_URL = 'https://seller.indiamart.com/bltxn/*';
 const get = async k => (await chrome.storage.local.get(k))[k];
@@ -8,18 +8,21 @@ chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create('heartbeat', { periodInMinutes: 1 });
   reloadAll(); // after an update the open BuyLeads tabs still run the old page scripts
+  refreshBadge();
 });
-chrome.runtime.onStartup.addListener(() => chrome.alarms.create('heartbeat', { periodInMinutes: 1 }));
+chrome.runtime.onStartup.addListener(() => { chrome.alarms.create('heartbeat', { periodInMinutes: 1 }); refreshBadge(); });
+chrome.storage.onChanged.addListener(ch => { if (ch.settings || ch.buyState || ch.updateAvailable) refreshBadge(); });
 
-// Scans are serialised so two tabs can't race on the seen-list and double-alert.
+// Scans are serialised so two tabs can't race on the seen-list and double-alert (or double-buy).
 let queue = Promise.resolve();
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg.type === 'scan' && sender.tab) queue = queue.then(() => onScan(msg, sender.tab)).catch(e => console.error('scan failed', e));
-  if (msg.type === 'kick') reloadAll();
+  if (msg.type === 'buyreply' && sender.tab) onBuyReply(msg, sender.tab);
+  if (msg.type === 'kick') { reloadAll(); clearBuyStop(); }
 });
 
 chrome.alarms.onAlarm.addListener(a => {
-  if (a.name === 'heartbeat') { heartbeat(); checkUpdate(); }
+  if (a.name === 'heartbeat') { heartbeat(); checkUpdate(); refreshBadge(); }
   if (a.name.startsWith('reload:')) reloadTab(+a.name.slice(7));
 });
 
@@ -54,16 +57,23 @@ async function onScan({ json, source, diag, visible }, tab) {
   const now = Date.now();
   const { seen = {}, log = [], warned = {} } = await chrome.storage.local.get(['seen', 'log', 'warned']);
   const firstRun = Object.keys(seen).length === 0;
+  const fresh = [];
   for (const raw of list) {
     const lead = normalizeLead(raw);
     if (!lead.id || seen[lead.id]) continue;
     seen[lead.id] = now;
-    const d = decide(lead, s);
     // Every new lead is sent (low ones too), except the first scan's backlog: there the whole page is "new".
-    const backlog = firstRun && !(lead.ageMin != null && lead.ageMin <= s.maxAgeMin);
+    fresh.push({ lead, d: decide(lead, s), backlog: firstRun && !(lead.ageMin != null && lead.ageMin <= s.maxAgeMin) });
+  }
+  // At most one purchase per scan, started before the alerts go out: being among the first 6 buyers is the race.
+  const st = await buyState();
+  const pick = fresh.find(x => !x.backlog && !buyBlock(x.lead, x.d, s, st, now));
+  const buying = pick ? buy(tab, pick.lead, s) : null;
+  for (const { lead, d, backlog } of fresh) {
     // shortcut: "via" line is for diagnosing data sources; drop it once the source question is settled
-    if (!backlog) {
-      d.sendError = await telegram(s.tgToken, s.tgLeadChatId || s.tgChatId, formatAlert(lead, d, s, tab.url) + `\n<i>via ${source}</i>`);
+    if (!backlog && d.action !== 'ignore') { // catalog views: no alert at all
+      const note = lead === pick?.lead ? '\n<b>Auto-buy: clicking Contact Buyer Now…</b>' : '';
+      d.sendError = await telegram(s.tgToken, s.tgLeadChatId || s.tgChatId, formatAlert(lead, d, s, tab.url) + `\n<i>via ${source}</i>` + note);
       d.sent = !d.sendError;
     }
     log.unshift({ t: now, id: lead.id, title: lead.title, age: lead.ageText, qty: lead.qty?.text || '', place: [lead.city, lead.state].filter(Boolean).join(', '), via: source, ...d });
@@ -72,7 +82,99 @@ async function onScan({ json, source, diag, visible }, tab) {
   if (ids.length > 5000) ids.sort((a, b) => seen[a] - seen[b]).slice(0, ids.length - 5000).forEach(id => delete seen[id]);
   await chrome.storage.local.set({ seen, log: log.slice(0, 300), lastScanAt: now, warned: {} });
   if (Object.keys(warned).length) await telegram(s.tgToken, s.tgChatId, '<b>RECOVERED:</b> reading leads again.');
-  schedule(tab.id, nextDelay(s.refreshSec, s.slotSec, now));
+  await buying?.catch(e => console.error('buy failed', e)); // reload only after the purchase is settled
+  schedule(tab.id, nextDelay(s.refreshSec, s.slotSec, Date.now()));
+}
+
+// ---- Auto-buy ----
+// buyState: { day, count, pausedUntil, fails, offReason, capTold, rawSent }. Counts reset each calendar day.
+const today = () => new Date().toLocaleDateString('en-CA');
+async function buyState() {
+  const st = (await get('buyState')) || {};
+  if (st.day !== today()) Object.assign(st, { day: today(), count: 0, capTold: false });
+  return st;
+}
+
+async function clearBuyStop() { // the user saved settings with auto-buy on: forget why it stopped last time
+  if (!(await settings()).autoBuy) return;
+  const st = await buyState();
+  await chrome.storage.local.set({ buyState: { ...st, offReason: '', fails: 0 } });
+}
+
+let pending = null; // the purchase waiting for IndiaMART's answer
+function onBuyReply(msg, tab) {
+  chrome.storage.local.set({ lastBuyReply: { t: Date.now(), ...msg } }); // also manual purchases: for diagnosis
+  if (pending?.tabId === tab.id) pending.done(msg);
+}
+
+async function attemptBuy(tab, lead) {
+  const replied = new Promise(done => { pending = { tabId: tab.id, done }; setTimeout(() => done(null), 20_000); });
+  try {
+    let click;
+    try { click = await chrome.tabs.sendMessage(tab.id, { type: 'buy', id: lead.id, title: lead.title }); } catch { /* tab gone */ }
+    if (click?.error === 'locked') return { result: 'limit', msg: 'IndiaMART is blocking purchases for now', until: click.retryAt };
+    if (!click?.ok) return { result: 'failed', msg: click?.error || 'the BuyLeads tab did not answer' };
+    const reply = await replied;
+    if (!reply) return { result: 'failed', how: click.how, msg: 'clicked, but IndiaMART did not answer within 20 s. A popup may have opened: check the BuyLeads tab.' };
+    let body = null;
+    try { body = JSON.parse(reply.text); } catch { /* reported as not understood */ }
+    const r = { ...readBuyReply(reply.status, body), how: click.how, body };
+    if (reply.ofrid !== lead.id) {
+      return { ...r, result: 'wronglead', bought: r.result === 'bought', msg: `IndiaMART was asked for lead ${reply.ofrid || '(unknown)'}, not ${lead.id}` };
+    }
+    return r;
+  } finally {
+    pending = null;
+  }
+}
+
+async function buy(tab, lead, s) {
+  const r = await attemptBuy(tab, lead);
+  const st = await buyState();
+  const now = Date.now();
+  const spent = r.result === 'bought' || r.bought;
+  if (spent) { st.count++; Object.assign(r, pickContact(r.body)); }
+  let stop = '';
+  if (r.result === 'bought' || r.result === 'missed') st.fails = 0;
+  else if (r.result === 'limit') st.pausedUntil = (r.until || now + 15 * 60_000) + 60_000;
+  else if (r.result === 'nocredit') stop = 'out of credits';
+  else if (r.result === 'loggedout') stop = 'IndiaMART logged you out';
+  else if (r.result === 'wronglead') stop = 'it may have clicked the wrong lead';
+  else if (++st.fails >= 3) stop = '3 purchase attempts failed in a row';
+
+  const { buys = [] } = await chrome.storage.local.get('buys');
+  buys.unshift({ t: now, id: lead.id, title: lead.title, result: r.result, msg: r.msg, how: r.how || '' });
+  if (stop) st.offReason = stop;
+  await chrome.storage.local.set({ buyState: st, buys: buys.slice(0, 100) });
+  if (stop) {
+    const cur = (await get('settings')) || {};
+    await chrome.storage.local.set({ settings: { ...cur, autoBuy: false } });
+  }
+
+  await telegram(s.tgToken, s.tgLeadChatId || s.tgChatId, formatBuy(lead, r, s, st.count));
+  const warnChat = msg => telegram(s.tgToken, s.tgChatId, msg);
+  if (stop) await warnChat(`<b>AUTO-BUY STOPPED:</b> ${esc(stop)}.\n<i>${esc(r.msg || '')}</i>\nCheck the BuyLeads tab, then turn auto-buy back on in the settings.`);
+  if (r.result === 'limit') await warnChat(`<b>AUTO-BUY PAUSED</b> until <code>${new Date(st.pausedUntil).toLocaleTimeString()}</code>: IndiaMART is limiting purchases. Watching continues.`);
+  if (spent && st.count >= s.buyDailyCap && !st.capTold) {
+    await chrome.storage.local.set({ buyState: { ...st, capTold: true } });
+    await warnChat(`<b>DAILY LIMIT REACHED</b> (${st.count}/${s.buyDailyCap}). No more auto-buys today; alerts continue.`);
+  }
+  // shortcut: one-time dump of IndiaMART's raw reply so the BOUGHT message can be tidied; remove once fields are known
+  if (spent && !st.rawSent) {
+    await chrome.storage.local.set({ buyState: { ...(await buyState()), rawSent: true } });
+    await warnChat(`<b>FIRST PURCHASE: IndiaMART's raw reply</b> <i>(send this to the developer)</i>\n<pre>${esc(JSON.stringify(r.body).slice(0, 3500))}</pre>`);
+  }
+}
+
+// Icon badge: NEW = update ready, BUY = auto-buy on, WAIT = paused by IndiaMART, ! = auto-buy stopped itself.
+async function refreshBadge() {
+  const s = await settings();
+  const { buyState: st = {}, updateAvailable } = await chrome.storage.local.get(['buyState', 'updateAvailable']);
+  const [text, color] = isNewer(updateAvailable, chrome.runtime.getManifest().version) ? ['NEW', '#555']
+    : s.autoBuy ? ((st.pausedUntil || 0) > Date.now() ? ['WAIT', '#d33'] : ['BUY', '#1a8f3c'])
+      : st.offReason ? ['!', '#d33'] : ['', '#555'];
+  chrome.action.setBadgeText({ text });
+  chrome.action.setBadgeBackgroundColor({ color });
 }
 
 // One Telegram warning per problem per 30 min; cleared by the next healthy scan.
@@ -113,7 +215,6 @@ async function checkUpdate() {
     const latest = String((await r.json()).version);
     const mine = chrome.runtime.getManifest().version;
     if (!isNewer(latest, mine)) return;
-    chrome.action.setBadgeText({ text: 'NEW' });
     await chrome.storage.local.set({ updateAvailable: latest });
     if (updateTold === latest) return;
     await chrome.storage.local.set({ updateTold: latest });

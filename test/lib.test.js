@@ -8,6 +8,8 @@ const html = readFileSync(new URL('../BuyLeads.html', import.meta.url), 'utf8');
 const data = extractBlData(html);
 const leads = data.response.DisplayList.map(normalizeLead);
 const byTitle = t => leads.find(l => l.title.startsWith(t));
+// Its real ID ends in 99 (a catalog view, always ignored), so the tier tests use it with an ordinary ID.
+const tree = () => ({ ...byTitle('Seven Chakra Tree'), id: '155700000001' });
 const fresh = l => ({ ...l, ageMin: 2, ageText: '2 mins ago' });
 
 test('extracts the embedded lead data from the saved page', () => {
@@ -42,14 +44,14 @@ test('parseQty', () => {
 test('decisions on real leads', () => {
   const s = DEFAULTS;
   assert.match(decide(fresh(byTitle('Alum Crystals')), s).reason, /alum/); // ammonium alum chemical, mis-filed as crystal
-  const tree = decide(fresh(byTitle('Seven Chakra Tree')), s);
-  assert.equal(tree.action, 'alert');
-  assert.equal(tree.tier, 'medium'); // GST alone no longer makes it hot
+  const treeD = decide(fresh(tree()), s);
+  assert.equal(treeD.action, 'alert');
+  assert.equal(treeD.tier, 'medium'); // GST alone no longer makes it hot
   const qty = q => fresh({ ...byTitle('Black Agate Bead'), qty: parseQty(q) });
   assert.equal(decide(qty('50 pcs'), s).tier, 'hot');
   assert.equal(decide(qty('49 pcs'), s).tier, 'low');
   assert.equal(decide({ ...qty('500 pcs'), countryIso: 'US' }, s).reason, 'international lead'); // India only
-  assert.match(decide(byTitle('Seven Chakra Tree'), s).reason, /^old/); // the real one is 4 hrs old
+  assert.match(decide(tree(), s).reason, /^old/); // the real one is 4 hrs old
   assert.match(decide(fresh(byTitle('Natural Citrine')), s).reason, /qty 2 < 50/);
   const silver = decide(fresh(byTitle('Magnetic Silver Heart')), s);
   assert.equal(silver.reason, 'no keyword');
@@ -61,7 +63,7 @@ test('decisions on real leads', () => {
 
 test('each tier has its own alert header; LOW shows why', () => {
   const head = l => formatAlert(l, decide(l, DEFAULTS), DEFAULTS).split('\n')[0];
-  assert.match(head(fresh({ ...byTitle('Seven Chakra Tree'), qty: parseQty('60 pcs') })), /^<b>HOT LEAD<\/b> · <i>qty 60/);
+  assert.match(head(fresh({ ...tree(), qty: parseQty('60 pcs') })), /^<b>HOT LEAD<\/b> · <i>qty 60/);
   assert.equal(head(fresh(byTitle('Black Agate Bead'))), '<b>MEDIUM LEAD</b>');
   assert.equal(head(fresh(byTitle('Magnetic Silver Heart'))), '<b>LOW LEAD</b> · <i>no keyword</i>');
   assert.match(formatAlert(fresh(byTitle('Magnetic Silver Heart')), { tier: 'low', reason: 'no keyword' }, DEFAULTS), /No keyword match/);
@@ -75,7 +77,7 @@ test('words match whole words only', () => {
 });
 
 test('alert text is valid Telegram HTML and carries the key facts', () => {
-  const lead = fresh({ ...byTitle('Seven Chakra Tree'), title: 'Tree <300> & beads', qty: parseQty('100 pcs') });
+  const lead = fresh({ ...tree(), title: 'Tree <300> & beads', qty: parseQty('100 pcs') });
   const msg = formatAlert(lead, decide(lead, DEFAULTS), DEFAULTS, 'https://seller.indiamart.com/bltxn/?pref=recent');
   assert.match(msg, /Tree &lt;300&gt; &amp; beads/);
   assert.match(msg, /HOT LEAD/);
@@ -102,7 +104,7 @@ test('Recent tab page: same data format, ages in minutes, nothing stale alerts',
   const rl = recent.response.DisplayList.map(normalizeLead);
   assert.equal(rl.length, 20);
   assert.equal(rl[0].ageMin, 25); // "25 mins ago", newest first
-  assert.ok(rl.every(l => decide(l, DEFAULTS).action === 'skip'));
+  assert.ok(rl.every(l => decide(l, DEFAULTS).action !== 'alert'));
 });
 
 test('page hook captures leads from page data, fetched lists and live pushes', async () => {
@@ -114,6 +116,7 @@ test('page hook captures leads from page data, fetched lists and live pushes', a
   let channel; // stand-in for IndiaMART's push channel
   globalThis.BroadcastChannel = class { constructor(name) { assert.equal(name, 'WebSocketChannel'); channel = this; } };
   globalThis.Document = class { get visibilityState() { return 'hidden'; } get hidden() { return true; } };
+  globalThis.XMLHttpRequest = class extends EventTarget { open() {} send() {} }; // stand-in, used by the auto-buy test below
   const got = [];
   document.addEventListener('blw:data', e => got.push(JSON.parse(e.detail)));
   await import('../extension/page-hook.js');
@@ -148,4 +151,88 @@ test('version compare is numeric', () => {
   assert.equal(isNewer('0.3', '0.2.9'), true);
   assert.equal(isNewer('0.2.2', '0.2.2'), false);
   assert.equal(isNewer('0.2.1', '0.2.2'), false);
+});
+
+import { buyBlock, readBuyReply, pickContact, formatBuy } from '../extension/lib.js';
+
+test('"This might just be a catalog view" leads (ID ends in 99) are ignored', () => {
+  const recent = extractBlData(readFileSync(new URL('../BuyLeads-recent.html', import.meta.url), 'utf8'));
+  const rl = recent.response.DisplayList.map(normalizeLead);
+  const catalog = rl.find(l => l.title === 'super dhanyog bracelet'); // shown with that label on the saved page
+  assert.equal(catalog.id, '5122170727799');
+  assert.equal(decide(fresh(catalog), DEFAULTS).action, 'ignore');
+  assert.equal(decide(fresh({ ...byTitle('Black Agate Bead'), id: '155745704499' }), DEFAULTS).action, 'ignore'); // even a perfect match
+  assert.notEqual(decide(fresh(byTitle('Black Agate Bead')), DEFAULTS).action, 'ignore');
+  const log = [{ t: 2, action: 'ignore' }, { t: 2, action: 'skip', tier: 'low' }];
+  assert.match(formatHealth(log, 1, 2, 2), /<code>1<\/code> new leads/); // not counted as a lead
+});
+
+test('auto-buy only clicks allowed, fresh leads, under the cap, when on', () => {
+  const on = { ...DEFAULTS, autoBuy: true };
+  const hot = fresh({ ...byTitle('Black Agate Bead'), qty: parseQty('500 pcs') });
+  const med = fresh(byTitle('Black Agate Bead'));
+  const st = { count: 0 }, now = 1000;
+  assert.equal(buyBlock(hot, decide(hot, DEFAULTS), DEFAULTS, st, now), 'auto-buy off'); // off by default
+  assert.equal(buyBlock(hot, decide(hot, on), on, st, now), '');
+  assert.equal(buyBlock(med, decide(med, on), on, st, now), 'medium leads are not bought');
+  assert.equal(buyBlock(med, decide(med, on), { ...on, buyMedium: true }, st, now), '');
+  const low = fresh(byTitle('Magnetic Silver Heart'));
+  assert.notEqual(buyBlock(low, decide(low, on), { ...on, buyMedium: true }, st, now), '');
+  assert.equal(buyBlock({ ...hot, ageMin: null }, decide(hot, on), on, st, now), 'age unknown');
+  assert.equal(buyBlock(hot, decide(hot, on), on, { count: 5 }, now), 'daily limit reached');
+  assert.equal(buyBlock(hot, decide(hot, on), on, { count: 0, pausedUntil: now + 1 }, now), 'paused');
+});
+
+test("IndiaMART's purchase answers are read the way its page reads them", () => {
+  assert.equal(readBuyReply(200, { Flag: 1, Status: 'Success' }).result, 'bought');
+  assert.equal(readBuyReply(200, { Flag: '1', Status: 'Success' }).result, 'bought');
+  assert.equal(readBuyReply(200, { Flag: 3 }).result, 'nocredit');
+  assert.deepEqual(readBuyReply(200, { Flag: 2, Status: 'This lead is no longer available' }), { result: 'missed', msg: 'This lead is no longer available' });
+  assert.equal(readBuyReply(200, { Flag: 1, Status: 'FAILURE' }).result, 'error'); // never "bought" unless Status is Success
+  assert.equal(readBuyReply(429, { CODE: 429 }).result, 'limit');
+  assert.equal(readBuyReply(200, { code: '429' }).result, 'limit');
+  assert.equal(readBuyReply(200, { status: 401 }).result, 'loggedout');
+  assert.equal(readBuyReply(500, null).result, 'error');
+  assert.equal(readBuyReply(200, null).result, 'error');
+  assert.equal(readBuyReply(200, { hello: 1 }).result, 'unknown');
+});
+
+test('BOUGHT message shows whatever buyer details the reply holds', () => {
+  const reply = { Flag: 1, Status: 'Success', DATA: { GLUSR_USR_FIRSTNAME: 'Ravi', GLUSR_USR_COMPANYNAME: 'Ravi Gems', GLUSR_USR_PH_MOBILE: '98765 43210', GLUSR_USR_EMAIL: 'r@x.in', PRIME_MCAT_NAME: 'Agate' } };
+  const c = pickContact(reply);
+  assert.deepEqual(c.contact.map(([, v]) => v), ['Ravi', 'Ravi Gems', '98765 43210', 'r@x.in']);
+  assert.equal(c.phone, '919876543210');
+  const lead = fresh(byTitle('Black Agate Bead'));
+  const msg = formatBuy(lead, { result: 'bought', ...c }, DEFAULTS, 2);
+  assert.match(msg, /^<b>BOUGHT<\/b>/);
+  assert.match(msg, /wa\.me\/919876543210/);
+  assert.match(msg, /Bought today: 2\/5/);
+  assert.match(formatBuy(lead, { result: 'failed', msg: 'button <x>' }, DEFAULTS, 0), /^<b>NOT BOUGHT<\/b>[\s\S]*button &lt;x&gt;/);
+});
+
+test('page hook clicks the right button and passes on the purchase answer', async () => {
+  let clicks = 0;
+  const button = { disabled: false, click: () => clicks++ };
+  document.querySelector = sel => (sel === 'button[data-lead-id="42"]' ? button : null);
+  document.querySelectorAll = () => [];
+  globalThis.CSS = { escape: s => s };
+  globalThis.localStorage = Object.create({ getItem(k) { return this[k]; } });
+  const ask = id => new Promise(ok => {
+    document.addEventListener('blw:buyclick', e => ok(JSON.parse(e.detail)), { once: true });
+    document.dispatchEvent(new CustomEvent('blw:buy', { detail: JSON.stringify({ id, title: 'Agate slices' }) }));
+  });
+  assert.deepEqual(await ask('42'), { ok: true, how: 'id' });
+  assert.equal(clicks, 1);
+  localStorage['buylead:contactBuyNow:retryAt:7'] = String(Date.now() + 60_000); // IndiaMART's own purchase block
+  assert.equal((await ask('42')).error, 'locked');
+  assert.equal(clicks, 1);
+
+  const replies = [];
+  document.addEventListener('blw:buyreply', e => replies.push(JSON.parse(e.detail)));
+  const x = new XMLHttpRequest();
+  x.open('POST', 'https://seller.indiamart.com/blreact/contactBuyNow');
+  Object.assign(x, { status: 200, responseText: '{"Flag":1,"Status":"Success"}' });
+  x.send('glusrId=7&ofrid=42&action=purchase');
+  x.dispatchEvent(new Event('loadend'));
+  assert.deepEqual(replies, [{ ofrid: '42', status: 200, text: '{"Flag":1,"Status":"Success"}' }]);
 });

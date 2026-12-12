@@ -92,7 +92,16 @@
   if (window.XMLHttpRequest) {
     const open = XMLHttpRequest.prototype.open, send = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = function (method, url) { this.__blwUrl = url; return open.apply(this, arguments); };
-    XMLHttpRequest.prototype.send = function () {
+    XMLHttpRequest.prototype.send = function (body) {
+      // A purchase (ours or a manual one): pass IndiaMART's answer and the lead ID it was charged for to content.js.
+      if (String(this.__blwUrl).includes('/blreact/contactBuyNow')) {
+        this.addEventListener('loadend', () => {
+          let ofrid = '', text = '';
+          try { ofrid = new URLSearchParams(String(body)).get('ofrid') || ''; } catch { /* not form data */ }
+          try { text = String(this.responseText || '').slice(0, 20000); } catch { /* non-text response */ }
+          document.dispatchEvent(new CustomEvent('blw:buyreply', { detail: JSON.stringify({ ofrid, status: this.status, text }) }));
+        });
+      }
       this.addEventListener('load', () => {
         try {
           const t = this.responseType === '' || this.responseType === 'text' ? this.responseText
@@ -129,6 +138,47 @@
     ready = true;
     pending.splice(0).forEach(detail => document.dispatchEvent(new CustomEvent('blw:data', { detail })));
   });
+  // Auto-buy: find this lead's own "Contact Buyer Now" button and click it, as a person would.
+  // By the lead ID on the button, else the lead object React gave the card, else a title only one card has.
+  const leadOf = el => {
+    let f = el[Object.keys(el).find(k => k.startsWith('__reactFiber$'))];
+    for (let i = 0; f && i < 40; i++, f = f.return) {
+      const lead = Object.values(f.memoizedProps || {}).find(v => v && typeof v === 'object' && 'ETO_OFR_ID' in v);
+      if (lead) return lead;
+    }
+    return null;
+  };
+  const findButton = (id, title) => {
+    const direct = document.querySelector(`button[data-lead-id="${CSS.escape(id)}"]`);
+    if (direct) return [direct, 'id'];
+    const buttons = [...document.querySelectorAll('button.BuyLdC_btn')];
+    const leads = buttons.map(leadOf);
+    const i = leads.findIndex(l => l && String(l.ETO_OFR_ID) === id);
+    if (i >= 0) return [buttons[i], 'react'];
+    if (leads.some(Boolean)) return [null]; // cards readable but this lead isn't rendered yet
+    const same = buttons.filter(b => b.closest('.BuyLdC_cont, [id^="BLCard"]')?.querySelector('.BuyLdC_m6, .BLbp_title')?.textContent.trim() === title.trim());
+    return same.length === 1 ? [same[0], 'title'] : [null];
+  };
+  document.addEventListener('blw:buy', async e => {
+    const answer = o => document.dispatchEvent(new CustomEvent('blw:buyclick', { detail: JSON.stringify(o) }));
+    try {
+      const { id, title } = JSON.parse(e.detail);
+      // IndiaMART's own 15-min purchase block, kept in localStorage by its page code.
+      const lock = Object.keys(localStorage).filter(k => k.startsWith('buylead:contactBuyNow:retryAt:'))
+        .map(k => +localStorage.getItem(k)).find(t => t > Date.now());
+      if (lock) return answer({ error: 'locked', retryAt: lock });
+      let found = [null];
+      for (let i = 0; i < 20 && !(found = findButton(String(id), String(title)))[0]; i++) await new Promise(r => setTimeout(r, 200)); // the card may still be rendering
+      const [button, how] = found;
+      if (!button) return answer({ error: 'could not find this lead\'s button on the page' });
+      if (button.disabled) return answer({ error: 'the button is disabled on the page' });
+      button.click();
+      answer({ ok: true, how });
+    } catch (err) {
+      answer({ error: 'click failed: ' + err.message });
+    }
+  });
+
   document.addEventListener('blw:diag', () => {
     // Every data request the page made, as the browser saw it (also catches any that bypass our hooks).
     const reqs = performance.getEntriesByType('resource')

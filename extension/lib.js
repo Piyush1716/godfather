@@ -25,6 +25,10 @@ export const DEFAULTS = {
   tgChatId: '', // warnings, health pings, updates (and leads when tgLeadChatId is empty)
   tgLeadChatId: '', // lead alerts only, e.g. a team group
   healthMin: 10, // "still running" message every N minutes; 0 = off
+  autoBuy: false, // click "Contact Buyer Now" on matching leads; spends credits, so off until the user turns it on
+  buyHot: true,
+  buyMedium: false,
+  buyDailyCap: 5,
 };
 
 // Cut the JSON object out of `window.__BL_DATA__={...};` (other code follows it in the same <script>).
@@ -126,6 +130,8 @@ const findWord = (text, list) => list.find(w => String(w).trim() && text.include
 export function decide(lead, s) {
   // Tiers: low = filters say skip (still sent, for review), medium = match, hot = match worth grabbing first.
   const skip = reason => ({ action: 'skip', tier: 'low', reason });
+  // IndiaMART's own rule for "This might just be a catalog view": the lead ID ends in 99. Not a real requirement.
+  if (String(lead.id).endsWith('99')) return { action: 'ignore', tier: 'catalog', reason: 'catalog view' };
   const skipText = norm([lead.title, lead.category, lead.desc, lead.qty?.text, ...lead.specs.map(([, v]) => v)].join(' '));
   const bad = findWord(skipText, s.skipWords);
   if (bad) return skip(`skip word "${bad}"`);
@@ -163,9 +169,74 @@ export function formatAlert(lead, d, s, url) {
   return lines.join('\n');
 }
 
+// '' when auto-buy may click this lead, otherwise why not. st = today's purchase state from background.js.
+export function buyBlock(lead, d, s, st, now) {
+  if (!s.autoBuy) return 'auto-buy off';
+  if (d.action !== 'alert' || !(d.tier === 'hot' ? s.buyHot : s.buyMedium)) return `${d.tier} leads are not bought`;
+  if (lead.ageMin == null) return 'age unknown'; // fail closed: decide() lets unknown ages through
+  if ((st.pausedUntil || 0) > now) return 'paused';
+  if ((st.count || 0) >= s.buyDailyCap) return 'daily limit reached';
+  return '';
+}
+
+// IndiaMART's answer to /blreact/contactBuyNow, read the way its own page reads it (see BuyLead bundle).
+export function readBuyReply(httpStatus, r) {
+  const st = r && (r.status ?? r.STATUS ?? r.Status), code = r && (r.code ?? r.CODE ?? r.Code);
+  if (+code === 429 || httpStatus === 429) return { result: 'limit', msg: 'IndiaMART is limiting purchases' };
+  if (httpStatus !== 200 || !r || typeof r !== 'object') return { result: 'error', msg: `IndiaMART answered HTTP ${httpStatus}` };
+  if (+st === 401 || +st === 403) return { result: 'loggedout', msg: `IndiaMART error ${st}` };
+  if ([402, 408, 500, 501, 502, 503, 504].includes(+st) || +code === 402 || +r.APP_AUTH_FAILURE_CODE === 402 || /^failure$/i.test(st)) {
+    return { result: 'error', msg: `IndiaMART error ${st}` };
+  }
+  if (r.Flag == 1 && r.Status === 'Success') return { result: 'bought', msg: '' };
+  if (r.Flag == 3) return { result: 'nocredit', msg: 'not enough credits (IndiaMART offered a package)' };
+  if ([2, 4, 5, 7].includes(+r.Flag)) return { result: 'missed', msg: String(st || 'refused') };
+  return { result: 'unknown', msg: 'reply not understood: ' + JSON.stringify(r).slice(0, 300) };
+}
+
+// shortcut: IndiaMART's field names for the buyer's details are unknown until the first real purchase,
+// so this picks anything that looks like a name, phone or email. Switch to the exact fields once seen.
+export function pickContact(reply) {
+  const contact = [], vals = new Set();
+  let phone = '';
+  const walk = (x, depth) => {
+    if (!x || typeof x !== 'object' || depth > 6) return;
+    for (const [k, v] of Object.entries(x)) {
+      if (v && typeof v === 'object') { walk(v, depth + 1); continue; }
+      const val = String(v ?? '').trim(), digits = val.replace(/\D/g, '');
+      if (!val || vals.has(val) || contact.length >= 8) continue;
+      const isPhone = /mob|phone/i.test(k) && digits.length >= 10;
+      const isMail = /mail/i.test(k) && val.includes('@');
+      const isName = /name|company/i.test(k) && !/mcat|cat_|title|prod|city|state|country|file|img|image|url/i.test(k) && val.length < 80;
+      if (!isPhone && !isMail && !isName) continue;
+      vals.add(val);
+      contact.push([k, val]);
+      if (isPhone && !phone) phone = digits.length === 10 ? '91' + digits : digits;
+    }
+  };
+  walk(reply, 0);
+  return { contact, phone };
+}
+
+export const buyLabel = result => ({ bought: 'BOUGHT', missed: 'MISSED', wronglead: 'WRONG LEAD?' })[result] || 'NOT BOUGHT';
+
+// Telegram message for one purchase attempt. r: { result, msg, bought?, contact?, phone? }
+export function formatBuy(lead, r, s, count) {
+  const lines = [`<b>${buyLabel(r.result)}</b> · <b><u>${esc(lead.title)}</u></b>`];
+  if (r.result === 'bought' || r.bought) {
+    lines.push(`<b>Qty:</b> <code>${esc(lead.qty?.text || 'not given')}</code>`);
+    for (const [k, v] of r.contact || []) lines.push(`<b>${esc(k)}:</b> ${esc(v)}`);
+    if (r.phone) lines.push(`<a href="https://wa.me/${r.phone}"><b>WhatsApp the buyer</b></a>`);
+    lines.push(`<i>Bought today: ${count}/${s.buyDailyCap}</i>`);
+  }
+  if (r.msg) lines.push(`<i>${esc(r.msg)}</i>`);
+  lines.push(`<i>ID ${esc(lead.id)}</i>`);
+  return lines.join('\n');
+}
+
 // Short "still running" message for the periodic health check.
 export function formatHealth(log, since, lastScanAt, now) {
-  const recent = log.filter(e => e.t >= since);
+  const recent = log.filter(e => e.t >= since && e.action !== 'ignore');
   const hot = recent.filter(e => e.tier === 'hot').length;
   const low = recent.filter(e => e.action === 'skip').length;
   const mins = Math.round((now - since) / 60_000);

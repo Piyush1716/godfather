@@ -20,6 +20,10 @@
   th, td { border-bottom: 1px solid #eee; padding: 4px 6px; text-align: left; vertical-align: top; }
   tr.alert td { background: #eefbea; }
   tr.hot td { background: #ffefe0; }
+  tr.ignored td { color: #aaa; }
+  tr.bought td { background: #e3f7e3; font-weight: 600; }
+  tr.failed td { background: #fde8e8; }
+  #buyStatus { font-weight: 600; }
 </style>
 </head>
 <body>
@@ -28,7 +32,7 @@
   <b>New version <span id="updVer"></span> is ready.</b> 1. Double-click <b>Update BuyLead Watcher</b> on your Desktop.
   2. Then click <button id="reload">Reload</button>
 </p>
-<p class="hint">Keep a tab open on your IndiaMART BuyLeads page (Recent). The watcher reloads it and sends every new lead to Telegram, marked HOT, MEDIUM or LOW. It never buys.</p>
+<p class="hint">Keep a tab open on your IndiaMART BuyLeads page (Recent). The watcher reloads it and sends every new lead to Telegram, marked HOT, MEDIUM or LOW. Leads IndiaMART marks "This might just be a catalog view" are ignored. It only buys when auto-buy below is ON.</p>
 
 <fieldset>
   <label><input type="checkbox" id="enabled"> <b>Watching is ON</b></label>
@@ -41,6 +45,13 @@
   <label>LOW if lead is older than <input type="number" id="maxAgeMin" min="1"> minutes</label>
   <label>LOW if quantity is in pieces and below <input type="number" id="minQtyPieces" min="0"> <span class="hint">(leads with no quantity are not marked LOW for it)</span></label>
   <label>🔥 Hot if quantity ≥ <input type="number" id="hotQtyPieces" min="0"> pieces</label>
+</fieldset>
+
+<fieldset style="border-color:#e0a030">
+  <label><input type="checkbox" id="autoBuy"> <b>Auto-buy is ON</b> <span class="hint">(clicks "Contact Buyer Now" for you and spends credits; turn it on in one Chrome profile only)</span></label>
+  <div style="margin:6px 0">Buy these leads: <label style="display:inline"><input type="checkbox" id="buyHot"> 🔥 HOT</label> <label style="display:inline"><input type="checkbox" id="buyMedium"> ✅ MEDIUM</label> <span class="hint">(LOW, export and catalog-view leads are never bought)</span></div>
+  <label>Buy at most <input type="number" id="buyDailyCap" min="0"> leads per day</label>
+  <div class="hint">Every attempt is reported in Telegram (BOUGHT / MISSED / NOT BOUGHT) and in "Purchases" below. Auto-buy turns itself off if credits run out, you're logged out, or 3 attempts fail in a row.</div>
 </fieldset>
 
 <div class="cols">
@@ -59,6 +70,10 @@
 </fieldset>
 
 <button id="save">Save</button><button id="test">Send test alert</button><span id="status"></span>
+
+<h2>Purchases</h2>
+<p id="buyStatus"></p>
+<table><thead><tr><th>Time</th><th>Result</th><th>Lead</th><th>Details</th></tr></thead><tbody id="buys"></tbody></table>
 
 <h2>Last page read</h2>
 <p id="page" class="hint">Nothing read yet: open the BuyLeads page.</p>

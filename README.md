@@ -1,6 +1,6 @@
 # BuyLead Watcher
 
-This extension watches your IndiaMART BuyLeads tab and sends matching leads to Telegram. It **never buys** anything.
+This extension watches your IndiaMART BuyLeads tab and sends matching leads to Telegram. It only buys leads when you turn on **Auto-buy** (off by default).
 
 ## Install on a new laptop (one time)
 1. Open **[BuyLeadWatcher-Setup.bat](https://github.com/Piyush1716/godfather/blob/main/BuyLeadWatcher-Setup.bat)** and click the **download button** (the ↓ arrow at the top right of the code). If Chrome says *"may be dangerous"*, click **Keep**.
@@ -24,7 +24,22 @@ Using several Chrome profiles? Do step 3 in each one, and choose the same folder
 ## Run
 - Open the BuyLeads page and click the **Recent** tab. Check that the address bar shows `pref=recent`.
 - Keep that tab open. It reloads every 10 s, and every new lead arrives in Telegram, marked **HOT**, **MEDIUM** or **LOW**. LOW means your filters would skip it: no keyword, a skip word, too old, quantity too small, or export with export turned off.
+- Leads IndiaMART labels **"This might just be a catalog view"** (their ID ends in 99) are ignored: no alert, never bought. They show as grey rows in the settings page.
 - The settings page has a **Recent decisions** table that shows every lead and why it alerted or was skipped. Use it to tune keywords and skip words.
+
+## Auto-buy (clicks "Contact Buyer Now" for you)
+**Turn it on in one Chrome profile only.** Otherwise several profiles click the same lead.
+1. In the settings, tick **Auto-buy is ON**, choose **HOT** and/or **MEDIUM**, and set **Buy at most … leads per day**. Click **Save** and confirm.
+2. The extension icon shows **BUY** while it's on.
+3. On a matching new lead, it clicks the real button on the page, checks IndiaMART's answer, and tells you in Telegram:
+   - **BOUGHT**: the buyer's details and a WhatsApp link.
+   - **MISSED**: someone else got it first (IndiaMART's own reason is shown).
+   - **NOT BOUGHT**: the bot couldn't complete it (the reason is shown). Nothing was spent.
+4. The **Purchases** table in the settings lists every attempt.
+
+It **turns itself off** (icon shows **!**, Telegram says **AUTO-BUY STOPPED**) when: credits run out, you're logged out, IndiaMART charged a different lead than intended, or 3 attempts fail in a row. Check the BuyLeads tab, then tick it again and Save.
+It **pauses** (icon shows **WAIT**) when IndiaMART limits purchases, and starts again by itself when the wait is over.
+On the first purchase you also get **IndiaMART's raw reply** in Telegram once: send it to the developer so the BOUGHT message can be tidied.
 
 ## Updating
 When there's a new version, Telegram says so, and the extension icon shows **NEW**.
