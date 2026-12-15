@@ -23,7 +23,7 @@ Using several Chrome profiles? Do step 3 in each one, and choose the same folder
 
 ## Run
 - Open the BuyLeads page and click the **Recent** tab. Check that the address bar shows `pref=recent`.
-- Keep that tab open. It reloads every 10 s, and every new lead arrives in Telegram, marked **HOT**, **MEDIUM** or **LOW**. LOW means your filters would skip it: no keyword, a skip word, too old, quantity too small, or export with export turned off.
+- Keep that tab open. It reloads every 10 s, and every new lead arrives in Telegram, marked **HOT**, **MEDIUM** or **LOW**. LOW means your filters would skip it: no keyword, a skip word, quantity too small, or export with export turned off. Leads older than your age limit (10 minutes by default) are not sent; they only show in the settings page.
 - Leads IndiaMART labels **"This might just be a catalog view"** (their ID ends in 99) are ignored: no alert, never bought. They show as grey rows in the settings page.
 - The settings page has a **Recent decisions** table that shows every lead and why it alerted or was skipped. Use it to tune keywords and skip words.
 
@@ -36,6 +36,7 @@ Using several Chrome profiles? Do step 3 in each one, and choose the same folder
    - **MISSED**: someone else got it first (IndiaMART's own reason is shown).
    - **NOT BOUGHT**: the bot couldn't complete it (the reason is shown). Nothing was spent.
 4. The **Purchases** table in the settings lists every attempt.
+5. A HOT or MEDIUM alert it doesn't buy says why: **Not auto-buying: …** (auto-buy off in that Chrome profile, paused, daily limit reached, or already buying another lead; it buys at most one lead per page load).
 
 It **turns itself off** (icon shows **!**, Telegram says **AUTO-BUY STOPPED**) when: credits run out, you're logged out, IndiaMART charged a different lead than intended, or 3 attempts fail in a row. Check the BuyLeads tab, then tick it again and Save.
 It **pauses** (icon shows **WAIT**) when IndiaMART limits purchases, and starts again by itself when the wait is over.

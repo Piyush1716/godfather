@@ -60,23 +60,32 @@ async function onScan({ json, source, diag, visible }, tab) {
   const fresh = [];
   for (const raw of list) {
     const lead = normalizeLead(raw);
-    if (!lead.id || seen[lead.id]) continue;
-    seen[lead.id] = now;
-    // Every new lead is sent (low ones too), except the first scan's backlog: there the whole page is "new".
-    fresh.push({ lead, d: decide(lead, s), backlog: firstRun && !(lead.ageMin != null && lead.ageMin <= s.maxAgeMin) });
+    if (!lead.id || seen[lead.id] || fresh.some(x => x.lead.id === lead.id)) continue;
+    // Every new lead is sent (low ones too), except old ones: IndiaMART can swap in a list of old leads we never saw.
+    fresh.push({ lead, d: decide(lead, s), backlog: lead.ageMin == null ? firstRun : lead.ageMin > s.maxAgeMin });
   }
   // At most one purchase per scan, started before the alerts go out: being among the first 6 buyers is the race.
   const st = await buyState();
   const pick = fresh.find(x => !x.backlog && !buyBlock(x.lead, x.d, s, st, now));
+  if (pick) { seen[pick.lead.id] = now; await chrome.storage.local.set({ seen }); } // never buy the same lead twice
   const buying = pick ? buy(tab, pick.lead, s) : null;
   for (const { lead, d, backlog } of fresh) {
     // shortcut: "via" line is for diagnosing data sources; drop it once the source question is settled
-    if (!backlog && d.action !== 'ignore') { // catalog views: no alert at all
-      const note = lead === pick?.lead ? '\n<b>Auto-buy: clicking Contact Buyer Now…</b>' : '';
+    const send = !backlog && d.action !== 'ignore'; // catalog views: no alert at all
+    if (send) {
+      let note = '';
+      if (lead === pick?.lead) note = '\n<b>Auto-buy: clicking Contact Buyer Now…</b>';
+      else if (d.action === 'alert') { // a match we don't buy: say why
+        const why = buyBlock(lead, d, s, st, now) || 'already buying another lead from the same page load';
+        note = `\n<i>Not auto-buying: ${esc(why)}${!s.autoBuy && st.offReason ? ` (it stopped itself: ${esc(st.offReason)})` : ''}</i>`;
+      }
       d.sendError = await telegram(s.tgToken, s.tgLeadChatId || s.tgChatId, formatAlert(lead, d, s, tab.url) + `\n<i>via ${source}</i>` + note);
       d.sent = !d.sendError;
     }
-    log.unshift({ t: now, id: lead.id, title: lead.title, age: lead.ageText, qty: lead.qty?.text || '', place: [lead.city, lead.state].filter(Boolean).join(', '), via: source, ...d });
+    log.unshift({ t: now, id: lead.id, title: lead.title, age: lead.ageText, qty: lead.qty?.text || '', place: [lead.city, lead.state].filter(Boolean).join(', '), via: source, backlog, ...d });
+    seen[lead.id] = now;
+    // Saved after each alert: Chrome can stop the worker mid-batch, and unsaved leads would all be sent again.
+    if (send) await chrome.storage.local.set({ seen, log: log.slice(0, 300) });
   }
   const ids = Object.keys(seen);
   if (ids.length > 5000) ids.sort((a, b) => seen[a] - seen[b]).slice(0, ids.length - 5000).forEach(id => delete seen[id]);

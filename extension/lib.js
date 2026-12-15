@@ -236,7 +236,7 @@ export function formatBuy(lead, r, s, count) {
 
 // Short "still running" message for the periodic health check.
 export function formatHealth(log, since, lastScanAt, now) {
-  const recent = log.filter(e => e.t >= since && e.action !== 'ignore');
+  const recent = log.filter(e => e.t >= since && e.action !== 'ignore' && !e.backlog);
   const hot = recent.filter(e => e.tier === 'hot').length;
   const low = recent.filter(e => e.action === 'skip').length;
   const mins = Math.round((now - since) / 60_000);

@@ -41,8 +41,8 @@
 </fieldset>
 
 <fieldset>
-  <div class="hint">Every new lead is sent to Telegram as HOT, MEDIUM or LOW. The rules below decide which.</div>
-  <label>LOW if lead is older than <input type="number" id="maxAgeMin" min="1"> minutes</label>
+  <div class="hint">Every new lead is sent to Telegram as HOT, MEDIUM or LOW, except old ones. The rules below decide which.</div>
+  <label>Don't send leads older than <input type="number" id="maxAgeMin" min="1"> minutes <span class="hint">(still listed under Recent decisions)</span></label>
   <label>LOW if quantity is in pieces and below <input type="number" id="minQtyPieces" min="0"> <span class="hint">(leads with no quantity are not marked LOW for it)</span></label>
   <label>🔥 Hot if quantity ≥ <input type="number" id="hotQtyPieces" min="0"> pieces</label>
 </fieldset>
