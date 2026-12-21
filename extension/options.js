@@ -128,7 +128,9 @@ async function renderLock() {
   try { ok = !!(await chrome.runtime.sendNativeMessage('com.blw.lock', { id: 0, op: 'count', key: 'check' }))?.ok; } catch { /* not installed */ }
   $('lock').textContent = ok
     ? '✅ Profile lock helper is working: your Chrome profiles on this PC never send or buy the same lead twice.'
-    : `❌ Profile lock helper not found (this extension's ID: ${chrome.runtime.id}). Using several Chrome profiles? Run BuyLeadWatcher-Setup.bat again, then click Reload in each profile. Until then, keep auto-buy ON in one profile only.`;
+    : `❌ Profile lock helper not found. Using several Chrome profiles? Until this shows ✅, keep auto-buy ON in one profile only. To fix: open PowerShell, paste this line, press Enter, then reload this page: `
+      + `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\\BuyLeadWatcher\\host\\install.ps1" -Id ${chrome.runtime.id}`
+      + ' (that is the folder BuyLeadWatcher-Setup.bat installs to; if you loaded the extension from another folder, use that one)';
 }
 
 load();

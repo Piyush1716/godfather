@@ -1,6 +1,8 @@
 # Registers the profile lock helper (blw-lock.ps1) with Chrome for this Windows user. No admin needed.
-# Run by BuyLeadWatcher-Setup.bat; by hand: powershell -ExecutionPolicy Bypass -File install.ps1 "<extension folder>"
-param([Parameter(Mandatory = $true)][string]$ExtDir)
+# Run by BuyLeadWatcher-Setup.bat with the extension folder. By hand, with the ID the settings page shows:
+#   powershell -ExecutionPolicy Bypass -File install.ps1 -Id <extension ID>
+# IDs allowed before are kept, so running it once per profile adds each one.
+param([string]$ExtDir, [string[]]$Id = @())
 $ErrorActionPreference = 'Stop'
 $home_ = Join-Path $env:LOCALAPPDATA 'BuyLeadWatcher-lock'
 [void][IO.Directory]::CreateDirectory($home_)
@@ -16,7 +18,11 @@ function IdFor([string]$p) {
   $h = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::Unicode.GetBytes($p))
   -join ($h[0..15] | ForEach-Object { [char](97 + ($_ -shr 4)); [char](97 + ($_ -band 15)) })
 }
-$ids = @(IdFor $ExtDir)
+$manifest = Join-Path $home_ 'com.blw.lock.json'
+$ids = @($Id | ForEach-Object { $_.Trim().ToLower() })
+if ($ids -notmatch '^[a-p]{32}$') { throw "not an extension ID: $ids" }
+if ($ExtDir) { $ids += IdFor $ExtDir }
+if (Test-Path $manifest) { $ids += (Get-Content $manifest -Raw | ConvertFrom-Json).allowed_origins -replace '^chrome-extension://|/$' }
 # Plus the IDs Chrome actually gave BuyLead Watcher in each profile, wherever it was loaded from.
 Get-ChildItem "$env:LOCALAPPDATA\Google\Chrome\User Data\*\*Preferences" -File -ErrorAction SilentlyContinue | ForEach-Object {
   try { $s = (Get-Content $_.FullName -Raw | ConvertFrom-Json).extensions.settings } catch { return }
@@ -26,9 +32,9 @@ Get-ChildItem "$env:LOCALAPPDATA\Google\Chrome\User Data\*\*Preferences" -File -
     if ($mf -and (Test-Path $mf) -and (Get-Content $mf -Raw) -match '"name":\s*"BuyLead Watcher"') { $ids += $e.Name }
   }
 }
-$ids = @($ids | Sort-Object -Unique)
+$ids = @($ids | Where-Object { $_ -match '^[a-p]{32}$' } | Sort-Object -Unique)
+if (-not $ids) { throw 'give the extension folder or -Id <extension ID>' }
 
-$manifest = Join-Path $home_ 'com.blw.lock.json'
 $json = @{
   name = 'com.blw.lock'
   description = 'BuyLead Watcher lock shared by Chrome profiles'
