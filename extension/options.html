@@ -48,7 +48,8 @@
 </fieldset>
 
 <fieldset style="border-color:#e0a030">
-  <label><input type="checkbox" id="autoBuy"> <b>Auto-buy is ON</b> <span class="hint">(clicks "Contact Buyer Now" for you and spends credits; turn it on in one Chrome profile only)</span></label>
+  <label><input type="checkbox" id="autoBuy"> <b>Auto-buy is ON</b> <span class="hint">(clicks "Contact Buyer Now" for you and spends credits; with several Chrome profiles, only when the line below says the lock helper is working)</span></label>
+  <div id="lock" class="hint" style="font-weight:600"></div>
   <div style="margin:6px 0">Buy these leads: <label style="display:inline"><input type="checkbox" id="buyHot"> 🔥 HOT</label> <label style="display:inline"><input type="checkbox" id="buyMedium"> ✅ MEDIUM</label> <span class="hint">(LOW, export and catalog-view leads are never bought)</span></div>
   <label>Buy at most <input type="number" id="buyDailyCap" min="0"> leads per day</label>
   <div class="hint">Every attempt is reported in Telegram (BOUGHT / MISSED / NOT BOUGHT) and in "Purchases" below. Auto-buy turns itself off if credits run out, you're logged out, or 3 attempts fail in a row.</div>

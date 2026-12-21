@@ -4,7 +4,22 @@ import assert from 'node:assert/strict';
 // Runs the real background.js against a stand-in chrome and Telegram.
 const store = { settings: { tgToken: 't', tgChatId: '1' }, seen: { 1: 1 } };
 const ev = { addListener() {} };
-let onMessage, sent = [], hangAfter = Infinity;
+let onMessage, sent = [], hangAfter = Infinity, clicks = [];
+// Stand-in for the profile lock helper; `claims` holds what other profiles already claimed.
+let helperOn = false;
+const claims = new Set();
+const connectNative = () => {
+  if (!helperOn) throw new Error('host not found');
+  let reply, gone;
+  return {
+    onMessage: { addListener: f => { reply = f; } },
+    onDisconnect: { addListener: f => { gone = f; } },
+    postMessage: ({ id, op, key }) => queueMicrotask(() => {
+      if (!helperOn) return gone();
+      reply(op === 'claim' ? { id, ok: !claims.has(key) && !!claims.add(key) } : { id, ok: true, n: [...claims].filter(k => k.startsWith(key)).length });
+    }),
+  };
+};
 globalThis.chrome = {
   storage: {
     onChanged: ev,
@@ -14,9 +29,9 @@ globalThis.chrome = {
     },
   },
   action: { onClicked: ev, setBadgeText() {}, setBadgeBackgroundColor() {} },
-  runtime: { onInstalled: ev, onStartup: ev, onMessage: { addListener: f => { onMessage = f; } } },
+  runtime: { onInstalled: ev, onStartup: ev, onMessage: { addListener: f => { onMessage = f; } }, connectNative },
   alarms: { onAlarm: ev, create() {}, clear() {} },
-  tabs: { sendMessage: async () => 'ok' },
+  tabs: { sendMessage: async (_tab, m) => { if (m.type === 'buy') clicks.push(m.id); return 'ok'; } },
 };
 globalThis.setTimeout = (real => (f, ms) => real(f, ms).unref())(setTimeout); // a pending reload must not hold the test open
 globalThis.fetch = async (_url, o) => {
@@ -29,7 +44,7 @@ await import('../extension/background.js');
 const scan = async leads => {
   const DisplayList = leads.map(([id, age, qty = '']) => ({ ETO_OFR_ID: id, ETO_OFR_TITLE: 'Agate', BLDATETIME: age, ETO_OFR_QTY: qty }));
   onMessage({ type: 'scan', source: 'xhr', json: JSON.stringify({ response: { DisplayList } }) }, { tab: { id: 1, url: 'u' } });
-  for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+  for (let i = 0; i < 60; i++) await new Promise(setImmediate);
 };
 
 test('old leads that show up later are logged, not sent; new ones are sent once', async () => {
@@ -55,6 +70,40 @@ test('a hot lead that is not auto-bought says why', async () => {
   store.settings.autoBuy = false;
 });
 
+test('several profiles: the first to claim a lead alerts and buys it; the daily count is shared', async () => {
+  hangAfter = Infinity;
+  helperOn = true;
+  store.settings.autoBuy = true;
+  store.buyState = {};
+  sent = [];
+  clicks = []; // earlier tests clicked lead 32
+  claims.add('msg_50').add('buy_50'); // another profile saw lead 50 first
+  await scan([['50', '0 sec', '100 piece']]);
+  assert.deepEqual([sent.length, clicks.length], [0, 0]);
+  assert.equal(store.log[0].dup, true);
+
+  await scan([['51', '0 sec', '100 piece']]);
+  assert.match(sent[0], /ID 51[\s\S]*clicking Contact Buyer Now/);
+  assert.deepEqual(clicks, ['51']);
+  assert.ok(claims.has('buy_51') && claims.has('msg_51'));
+
+  const day = new Date().toLocaleDateString('en-CA');
+  for (let i = 0; i < 5; i++) claims.add(`spent_${day}_x${i}`); // other profiles bought 5 today: the cap
+  sent = [];
+  await scan([['52', '0 sec', '100 piece']]);
+  assert.match(sent[0], /Not auto-buying: daily limit reached/);
+  assert.deepEqual(clicks, ['51']);
+
+  helperOn = false; // helper gone after it worked: don't buy blind
+  sent = [];
+  await scan([['53', '0 sec', '100 piece']]);
+  assert.match(sent.find(m => m.includes('ID 53')), /lock helper is not answering/);
+  assert.ok(sent.some(m => m.includes('AUTO-BUY PAUSED')));
+  assert.deepEqual(clicks, ['51']);
+  store.settings.autoBuy = false;
+});
+
+// Last: it leaves the scan queue hanging on purpose.
 test('alerts already sent are remembered even if the worker dies mid-batch', async () => {
   sent = [];
   hangAfter = 2;

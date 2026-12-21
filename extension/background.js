@@ -55,7 +55,7 @@ async function onScan({ json, source, diag, visible }, tab) {
   }
 
   const now = Date.now();
-  const { seen = {}, log = [], warned = {} } = await chrome.storage.local.get(['seen', 'log', 'warned']);
+  const { seen = {}, log = [], warned = {}, lockSeen } = await chrome.storage.local.get(['seen', 'log', 'warned', 'lockSeen']);
   const firstRun = Object.keys(seen).length === 0;
   const fresh = [];
   for (const raw of list) {
@@ -66,18 +66,39 @@ async function onScan({ json, source, diag, visible }, tab) {
   }
   // At most one purchase per scan, started before the alerts go out: being among the first 6 buyers is the race.
   const st = await buyState();
-  const pick = fresh.find(x => !x.backlog && !buyBlock(x.lead, x.d, s, st, now));
+  // With the profile lock helper: the daily count is shared by all profiles, and the first profile to claim a lead buys it.
+  const shared = fresh.length ? await ask('count', `spent_${st.day}_`) : null;
+  if (shared) st.count = shared.n;
+  if (shared && !lockSeen) await chrome.storage.local.set({ lockSeen: true });
+  // Once this profile has used the helper, never buy without it: other profiles could buy the same lead.
+  const lockDown = s.autoBuy && !shared && lockSeen && fresh.length;
+  if (lockDown) await warn(s, 'nolock', '<b>AUTO-BUY PAUSED:</b> the profile lock helper is not answering. <i>Run BuyLeadWatcher-Setup.bat again, then click Reload in the settings.</i>');
+  let pick = null;
+  for (const x of fresh) {
+    if (x.backlog || pick) continue;
+    x.why = buyBlock(x.lead, x.d, s, st, now) || (lockDown ? 'the profile lock helper is not answering' : '');
+    if (x.why) continue;
+    const c = shared && await ask('claim', 'buy_' + x.lead.id);
+    if (shared && !c?.ok) { x.taken = !!c; x.why = c ? '' : 'the profile lock helper stopped answering'; continue; }
+    pick = x;
+  }
   if (pick) { seen[pick.lead.id] = now; await chrome.storage.local.set({ seen }); } // never buy the same lead twice
   const buying = pick ? buy(tab, pick.lead, s) : null;
-  for (const { lead, d, backlog } of fresh) {
+  for (const x of fresh) {
+    const { lead, d, backlog } = x;
     // shortcut: "via" line is for diagnosing data sources; drop it once the source question is settled
     const send = !backlog && d.action !== 'ignore'; // catalog views: no alert at all
-    if (send) {
+    // Another profile already sent this lead (and buys it, if a profile can): stay quiet.
+    if (send && (await ask('claim', 'msg_' + lead.id))?.ok === false) d.dup = true;
+    else if (send) {
       let note = '';
-      if (lead === pick?.lead) note = '\n<b>Auto-buy: clicking Contact Buyer Now…</b>';
-      else if (d.action === 'alert') { // a match we don't buy: say why
-        const why = buyBlock(lead, d, s, st, now) || 'already buying another lead from the same page load';
-        note = `\n<i>Not auto-buying: ${esc(why)}${!s.autoBuy && st.offReason ? ` (it stopped itself: ${esc(st.offReason)})` : ''}</i>`;
+      if (x === pick) note = '\n<b>Auto-buy: clicking Contact Buyer Now…</b>';
+      else if (d.action === 'alert' && !x.taken) { // a match we don't buy: say why
+        const why = x.why || buyBlock(lead, d, s, st, now) || 'already buying another lead from the same page load';
+        // With the helper, another profile may still buy it, so this profile being off or paused is no reason.
+        if (!(shared && /^(auto-buy off|paused)$/.test(why))) {
+          note = `\n<i>Not auto-buying: ${esc(why)}${!s.autoBuy && st.offReason ? ` (it stopped itself: ${esc(st.offReason)})` : ''}</i>`;
+        }
       }
       d.sendError = await telegram(s.tgToken, s.tgLeadChatId || s.tgChatId, formatAlert(lead, d, s, tab.url) + `\n<i>via ${source}</i>` + note);
       d.sent = !d.sendError;
@@ -142,7 +163,11 @@ async function buy(tab, lead, s) {
   const st = await buyState();
   const now = Date.now();
   const spent = r.result === 'bought' || r.bought;
-  if (spent) { st.count++; Object.assign(r, pickContact(r.body)); }
+  if (spent) {
+    const n = (await ask('claim', `spent_${st.day}_${lead.id}`)) && (await ask('count', `spent_${st.day}_`))?.n;
+    st.count = n || st.count + 1; // all profiles' purchases today, or this profile's without the helper
+    Object.assign(r, pickContact(r.body));
+  }
   let stop = '';
   if (r.result === 'bought' || r.result === 'missed') st.fails = 0;
   else if (r.result === 'limit') st.pausedUntil = (r.until || now + 15 * 60_000) + 60_000;
@@ -161,15 +186,16 @@ async function buy(tab, lead, s) {
   }
 
   await telegram(s.tgToken, s.tgLeadChatId || s.tgChatId, formatBuy(lead, r, s, st.count));
-  const warnChat = msg => telegram(s.tgToken, s.tgChatId, msg);
-  if (stop) await warnChat(`<b>AUTO-BUY STOPPED:</b> ${esc(stop)}.\n<i>${esc(r.msg || '')}</i>\nCheck the BuyLeads tab, then turn auto-buy back on in the settings.`);
-  if (r.result === 'limit') await warnChat(`<b>AUTO-BUY PAUSED</b> until <code>${new Date(st.pausedUntil).toLocaleTimeString()}</code>: IndiaMART is limiting purchases. Watching continues.`);
+  const warnChat = msg => telegram(s.tgToken, s.tgChatId, msg + who(s));
+  // Out of credits and IndiaMART's purchase limit hit every profile: one message, not one per profile.
+  if (stop && (r.result !== 'nocredit' || await once(`note_${st.day}_nocredit`))) await warnChat(`<b>AUTO-BUY STOPPED:</b> ${esc(stop)}.\n<i>${esc(r.msg || '')}</i>\nCheck the BuyLeads tab, then turn auto-buy back on in the settings.`);
+  if (r.result === 'limit' && await once(`note_limit_${Math.floor(now / 900_000)}`)) await warnChat(`<b>AUTO-BUY PAUSED</b> until <code>${new Date(st.pausedUntil).toLocaleTimeString()}</code>: IndiaMART is limiting purchases. Watching continues.`);
   if (spent && st.count >= s.buyDailyCap && !st.capTold) {
     await chrome.storage.local.set({ buyState: { ...st, capTold: true } });
     await warnChat(`<b>DAILY LIMIT REACHED</b> (${st.count}/${s.buyDailyCap}). No more auto-buys today; alerts continue.`);
   }
   // shortcut: one-time dump of IndiaMART's raw reply so the BOUGHT message can be tidied; remove once fields are known
-  if (spent && !st.rawSent) {
+  if (spent && !st.rawSent && await once('note_rawreply')) {
     await chrome.storage.local.set({ buyState: { ...(await buyState()), rawSent: true } });
     await warnChat(`<b>FIRST PURCHASE: IndiaMART's raw reply</b> <i>(send this to the developer)</i>\n<pre>${esc(JSON.stringify(r.body).slice(0, 3500))}</pre>`);
   }
@@ -192,8 +218,41 @@ async function warn(s, key, text) {
   if (Date.now() - (warned[key] || 0) < 30 * 60_000) return;
   warned[key] = Date.now();
   await chrome.storage.local.set({ warned });
-  await telegram(s.tgToken, s.tgChatId, text);
+  await telegram(s.tgToken, s.tgChatId, text + who(s));
 }
+
+// Which profile a status message comes from, when several run.
+const who = s => `\n<i>(profile slot ${s.slotSec} s)</i>`;
+
+// ---- Lock shared by all Chrome profiles on this PC: host/blw-lock.ps1, registered by BuyLeadWatcher-Setup.bat ----
+// One connection per profile, kept open: answers take ~5 ms. Resolves null when the helper isn't installed or running.
+let lockPort = null, lockSeq = 0;
+const lockWait = {};
+function ask(op, key) {
+  return new Promise(done => {
+    try {
+      if (!lockPort) {
+        lockPort = chrome.runtime.connectNative('com.blw.lock');
+        lockPort.onMessage.addListener(m => { lockWait[m.id]?.(m.err ? null : m); delete lockWait[m.id]; });
+        lockPort.onDisconnect.addListener(() => {
+          void chrome.runtime.lastError; // "host not found" when not installed
+          lockPort = null;
+          for (const id in lockWait) { lockWait[id](null); delete lockWait[id]; }
+        });
+      }
+      const id = ++lockSeq;
+      lockWait[id] = done;
+      setTimeout(() => { if (lockWait[id]) { delete lockWait[id]; done(null); } }, 8000); // PowerShell takes ~3 s to start
+      lockPort.postMessage({ id, op, key });
+    } catch {
+      lockPort = null;
+      done(null);
+    }
+  });
+}
+// Claims a one-off message for all profiles; true when this profile should send it (or there is no helper).
+const once = async key => (await ask('claim', key))?.ok !== false;
+ask('count', 'warmup'); // start the helper now, not when the first lead arrives
 
 const timers = {};
 function schedule(tabId, ms) {
@@ -227,6 +286,7 @@ async function checkUpdate() {
     await chrome.storage.local.set({ updateAvailable: latest });
     if (updateTold === latest) return;
     await chrome.storage.local.set({ updateTold: latest });
+    if (!(await once('note_update_' + latest))) return; // another profile already told you
     const s = await settings();
     await telegram(s.tgToken, s.tgChatId, `<b>UPDATE:</b> BuyLead Watcher ${esc(latest)} is ready (you have ${esc(mine)}).\n`
       + `1. Double-click <b>Update BuyLead Watcher</b> on your Desktop <i>(lost it? open <a href="https://github.com/${UPDATE_REPO}/blob/main/BuyLeadWatcher-Setup.bat">this page</a> and click the ↓ download button)</i>.\n`
@@ -246,7 +306,7 @@ async function heartbeat() {
     if (!lastHealthAt) return chrome.storage.local.set({ lastHealthAt: now });
     if (now - lastHealthAt < s.healthMin * 60_000) return;
     await chrome.storage.local.set({ lastHealthAt: now });
-    return telegram(s.tgToken, s.tgChatId, formatHealth(log, lastHealthAt, lastScanAt, now));
+    return telegram(s.tgToken, s.tgChatId, formatHealth(log, lastHealthAt, lastScanAt, now) + who(s));
   }
   const tabs = await chrome.tabs.query({ url: BL_URL });
   if (!tabs.length) return warn(s, 'notab', '<b>STOPPED:</b> no BuyLeads tab open <i>(closed or logged out)</i>.');

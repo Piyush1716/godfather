@@ -23,6 +23,9 @@ if exist "%DIR%" rmdir /s /q "%DIR%"
 xcopy "%SRC%" "%DIR%\" /e /i /q /y >nul || goto fail
 rmdir /s /q "%DL%"
 
+rem Lock shared by several Chrome profiles on this PC, so they never send or buy the same lead twice.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%DIR%\host\install.ps1" "%DIR%" || echo  WARNING: the profile lock helper could not be installed.
+
 rem Put an updater on the Desktop so next time is one double-click.
 for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "[Environment]::GetFolderPath('Desktop')"`) do set "DESK=%%P"
 if defined DESK if not exist "%DESK%\Update BuyLead Watcher.bat" copy /y "%~f0" "%DESK%\Update BuyLead Watcher.bat" >nul

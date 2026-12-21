@@ -28,7 +28,7 @@ function read() {
 $('save').onclick = async () => {
   const s = read();
   const before = (await chrome.storage.local.get('settings')).settings || {};
-  if (s.autoBuy && !before.autoBuy && !confirm(`Turn ON auto-buy?\n\nThe watcher will click "Contact Buyer Now" on ${s.buyHot && s.buyMedium ? 'HOT and MEDIUM' : s.buyMedium ? 'MEDIUM' : 'HOT'} leads and spend credits, up to ${s.buyDailyCap} a day.\nUse it in one Chrome profile only.`)) return;
+  if (s.autoBuy && !before.autoBuy && !confirm(`Turn ON auto-buy?\n\nThe watcher will click "Contact Buyer Now" on ${s.buyHot && s.buyMedium ? 'HOT and MEDIUM' : s.buyMedium ? 'MEDIUM' : 'HOT'} leads and spend credits, up to ${s.buyDailyCap} a day.\nSeveral Chrome profiles: only if this page says the profile lock helper is working.`)) return;
   await chrome.storage.local.set({ settings: s });
   chrome.runtime.sendMessage({ type: 'kick' }); // restart the reload loop with the new settings
   status('Saved ✓');
@@ -67,7 +67,7 @@ async function renderLog() {
     tr.className = e.tier === 'hot' ? 'hot' : e.action === 'alert' ? 'alert' : e.action === 'ignore' ? 'ignored' : '';
     const tier = e.tier === 'hot' ? '🔥 hot' : e.action === 'alert' ? '✅ medium' : 'low';
     const result = e.action === 'ignore' ? 'catalog view – ignored'
-      : tier + (e.sent === false ? ` (send failed${e.sendError ? ': ' + e.sendError : ''})` : e.sent ? '' : ' (not sent)');
+      : tier + (e.dup ? ' (sent by another profile)' : e.sent === false ? ` (send failed${e.sendError ? ': ' + e.sendError : ''})` : e.sent ? '' : ' (not sent)');
     [new Date(e.t).toLocaleTimeString(), result, e.title, e.qty, e.place, e.age, e.reason, e.via].forEach(v => {
       const td = document.createElement('td');
       td.textContent = v ?? '';
@@ -121,7 +121,18 @@ async function renderUpdate() {
 }
 $('reload').onclick = () => chrome.runtime.reload(); // picks up the files the updater just replaced
 
+// Is the lock that stops several profiles alerting and buying the same lead installed? (host/blw-lock.ps1)
+async function renderLock() {
+  $('lock').textContent = 'Checking the profile lock helper…';
+  let ok = false;
+  try { ok = !!(await chrome.runtime.sendNativeMessage('com.blw.lock', { id: 0, op: 'count', key: 'check' }))?.ok; } catch { /* not installed */ }
+  $('lock').textContent = ok
+    ? '✅ Profile lock helper is working: your Chrome profiles on this PC never send or buy the same lead twice.'
+    : `❌ Profile lock helper not found (this extension's ID: ${chrome.runtime.id}). Using several Chrome profiles? Run BuyLeadWatcher-Setup.bat again, then click Reload in each profile. Until then, keep auto-buy ON in one profile only.`;
+}
+
 load();
+renderLock();
 renderUpdate();
 renderLog();
 renderPage();

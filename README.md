@@ -14,6 +14,13 @@ This extension watches your IndiaMART BuyLeads tab and sends matching leads to T
 
 Using several Chrome profiles? Do step 3 in each one, and choose the same folder each time.
 
+## Several Chrome profiles on one PC
+The setup also installs a small **profile lock helper**. With it, the first profile that sees a lead sends the one Telegram alert and buys it; the others stay quiet. The daily purchase limit counts all profiles together.
+1. Give each profile a different **slot**: `0`, `2.5`, `5`, `7.5` (not 10: slot 10 is the same as slot 0).
+2. In each profile's settings, check the line under **Auto-buy**: ✅ *Profile lock helper is working*.
+   If it shows ❌, run **BuyLeadWatcher-Setup.bat** again (it now also reads the IDs Chrome gave the extension), then click **Reload** in each profile.
+3. Status messages ("Watcher OK", warnings) still come from each profile, labelled with its slot.
+
 ## Connect Telegram
 1. Click the extension icon to open its settings.
 2. Paste your bot token from @BotFather.
@@ -28,7 +35,7 @@ Using several Chrome profiles? Do step 3 in each one, and choose the same folder
 - The settings page has a **Recent decisions** table that shows every lead and why it alerted or was skipped. Use it to tune keywords and skip words.
 
 ## Auto-buy (clicks "Contact Buyer Now" for you)
-**Turn it on in one Chrome profile only.** Otherwise several profiles click the same lead.
+**Several profiles: turn it on in all of them only when the settings show ✅ *Profile lock helper is working*.** Without the helper, turn it on in one profile only, or several profiles click the same lead.
 1. In the settings, tick **Auto-buy is ON**, choose **HOT** and/or **MEDIUM**, and set **Buy at most … leads per day**. Click **Save** and confirm.
 2. The extension icon shows **BUY** while it's on.
 3. On a matching new lead, it clicks the real button on the page, checks IndiaMART's answer, and tells you in Telegram:
