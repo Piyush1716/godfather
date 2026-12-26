@@ -1,4 +1,4 @@
-import { DEFAULTS, telegram, whatsapp, isNewer, buyLabel } from './lib.js';
+import { DEFAULTS, SEALED, unseal, telegram, whatsapp, isNewer, buyLabel } from './lib.js';
 
 const $ = id => document.getElementById(id);
 const LISTS = ['keywords', 'skipWords'];
@@ -32,6 +32,15 @@ $('save').onclick = async () => {
   await chrome.storage.local.set({ settings: s });
   chrome.runtime.sendMessage({ type: 'kick' }); // restart the reload loop with the new settings
   status('Saved ✓');
+};
+
+$('unlock').onclick = async () => {
+  try {
+    for (const [k, v] of Object.entries(await unseal(SEALED, $('sealPass').value))) $(k).value = v;
+    status('Filled ✓ Now click Save.');
+  } catch {
+    status('Wrong password');
+  }
 };
 
 $('findChat').onclick = async () => {

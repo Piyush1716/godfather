@@ -57,6 +57,10 @@ When there's a new version, Telegram says so, and the extension icon shows **NEW
 
 Settings and keywords are kept.
 
+## Fill the tokens with the setup password
+
+In the watcher settings, type the **Setup password**, click **Fill Telegram and WhatsApp settings**, then **Save**.
+
 ## WhatsApp for bought leads (optional)
 
 Each time auto-buy buys a lead (or clicks and gets no answer), the same report also goes to WhatsApp. It uses the free GREEN-API Developer plan (3 chats) and a spare WhatsApp number.

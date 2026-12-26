@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DEFAULTS, extractBlData, normalizeLead, decide, parseAge, parseQty, nextDelay, formatAlert, formatHealth, whatsapp } from '../extension/lib.js';
+import { DEFAULTS, extractBlData, normalizeLead, decide, parseAge, parseQty, nextDelay, formatAlert, formatHealth, whatsapp, seal, unseal } from '../extension/lib.js';
 
 // Fixture: the BuyLeads page saved from the real account (Relevant tab, 5 Dec 2026).
 const html = readFileSync(new URL('../BuyLeads.html', import.meta.url), 'utf8');
@@ -256,4 +256,10 @@ test('WhatsApp: off when blank, plain text with *bold*, errors returned', async 
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test('sealed settings open only with the right password', async () => {
+  const sealed = await seal({ tgToken: 'abc' }, 'right');
+  assert.deepEqual(await unseal(sealed, 'right'), { tgToken: 'abc' });
+  await assert.rejects(unseal(sealed, 'wrong'));
 });

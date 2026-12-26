@@ -321,6 +321,27 @@ export async function whatsapp({ waUrl, waId, waToken, waChatId }, html) {
   }
 }
 
+// The bot tokens and chat IDs, encrypted with a password so they can live in the public repo.
+export const SEALED = 'JOTYWGb/wLZ/+t4Ww9DW+S8ky7duls6fp+UlvdJQtrhIBuFNAw2jpTZwSYrqjFZ1POhhrobB3W/2kHhWUVoiwHt+ufzaWyi1oGM2czsws2683ZYCaciAhwTQ8kvfkwCWAS0B9YEsY+7Rxk7uHHJUCOA7Mc3O960L2mNA5dzSEGXLIU0RNfenUfx8PN+KiWl/KZSWwzc7GEHYONbvKybXct3HSDUtR9UdchTShPngETSVOhCskmA7bqoM7HGm8NyUnPlfPMuw6ZTsX06V5+JxqqaxdmI6JZQx8OOlyUHt3/MMStSlvMRMQRodClv++TzC5pEeeu++RAeQYbe+fjwWP8j4W4XZlhEKW4zx2D/tvMj3TdrCUqVBtOP4n6g+iC6Q/OTg';
+
+const sealKey = async (password, salt) => crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600_000 },
+  await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']),
+  { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+
+// base64 of salt (16 bytes) + iv (12) + AES-GCM ciphertext
+export async function seal(values, password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await sealKey(password, salt), new TextEncoder().encode(JSON.stringify(values)));
+  return btoa(String.fromCharCode(...salt, ...iv, ...new Uint8Array(data)));
+}
+
+// Throws on a wrong password.
+export async function unseal(sealed, password) {
+  const b = Uint8Array.from(atob(sealed), c => c.charCodeAt(0));
+  const data = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(16, 28) }, await sealKey(password, b.slice(0, 16)), b.slice(28));
+  return JSON.parse(new TextDecoder().decode(data));
+}
+
 // GitHub repo the other laptops update from; BuyLeadWatcher-Setup.bat names the same repo.
 export const UPDATE_REPO = 'Piyush1716/godfather';
 
