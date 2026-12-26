@@ -276,6 +276,7 @@ export async function telegram(token, chatId, html, retried = false) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true }),
+      signal: AbortSignal.timeout(10_000), // a stuck message must not hold up the ones behind it
     });
     if (r.ok) return '';
     const j = await r.json().catch(() => ({}));
@@ -315,7 +316,7 @@ export async function whatsapp({ waUrl, waId, waToken, waChatId }, html) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chatId: waChatId.includes('@') ? waChatId : waChatId.replace(/\D/g, '') + '@c.us', message: toWhatsApp(html) }),
-      signal: AbortSignal.timeout(10_000), // the page reload waits for this
+      signal: AbortSignal.timeout(10_000), // the messages behind this one wait for it
     });
     return r.ok ? '' : `HTTP ${r.status} ${(await r.text()).slice(0, 200)}`.trim();
   } catch {

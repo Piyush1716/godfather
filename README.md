@@ -73,7 +73,7 @@ Set up once:
 
 If you change `Code.gs` later: **Deploy → Manage deployments → Edit → New version** (the link stays the same).
 
-A laptop that is off or asleep can't log; its health rows stop.
+A laptop that is off or asleep can't log; its health rows stop. If the sheet can't be reached, each profile keeps up to 1,000 rows and sends them later; beyond that, the oldest are dropped.
 
 ## WhatsApp for bought leads (optional)
 

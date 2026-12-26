@@ -13,6 +13,14 @@ async function send(s, chatId, html) {
   if (error) record('error', 'telegram failed', '', error, { text: html.slice(0, 500) });
   return error;
 }
+// Messages go out one by one in the background. Reading and buying leads must never wait for Telegram or WhatsApp.
+let outgoing = Promise.resolve();
+const later = job => { outgoing = outgoing.then(job).catch(e => crash('message', e)); };
+// One change to the decisions table at a time: scans add rows while the background marks earlier ones as sent.
+let logChain = Promise.resolve();
+const editLog = change => {
+  logChain = logChain.then(async () => chrome.storage.local.set({ log: change((await get('log')) || []).slice(0, 300) })).catch(e => crash('decisions table', e));
+};
 
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 chrome.runtime.onInstalled.addListener(d => {
@@ -82,7 +90,7 @@ async function onScan({ json, source, diag, visible }, tab) {
   }
 
   const now = Date.now();
-  const { seen = {}, log = [], warned = {}, lockSeen } = await chrome.storage.local.get(['seen', 'log', 'warned', 'lockSeen']);
+  const { seen = {}, warned = {}, lockSeen } = await chrome.storage.local.get(['seen', 'warned', 'lockSeen']);
   const firstRun = Object.keys(seen).length === 0;
   const fresh = [];
   for (const raw of list) {
@@ -111,6 +119,7 @@ async function onScan({ json, source, diag, visible }, tab) {
   }
   if (pick) { seen[pick.lead.id] = now; await chrome.storage.local.set({ seen }); } // never buy the same lead twice
   const buying = pick ? buy(tab, pick.lead, s, now) : null;
+  const rows = [], alerts = [];
   for (const x of fresh) {
     const { lead, d, backlog } = x;
     // shortcut: "via" line is for diagnosing data sources; drop it once the source question is settled
@@ -134,21 +143,25 @@ async function onScan({ json, source, diag, visible }, tab) {
           note = `\n<i>Not auto-buying: ${esc(why)}${!s.autoBuy && st.offReason ? ` (it stopped itself: ${esc(st.offReason)})` : ''}</i>`;
         }
       }
-      d.sendError = await send(s, s.tgLeadChatId || s.tgChatId, formatAlert(lead, d, s, tab.url) + `\n<i>via ${source}</i>` + note);
-      d.sent = !d.sendError;
-      if (d.sent) record('info', 'alert sent', lead.id, lead.title, { msSinceSeen: Date.now() - now });
+      const html = formatAlert(lead, d, s, tab.url) + `\n<i>via ${source}</i>` + note;
+      alerts.push(async () => {
+        const sendError = await send(s, s.tgLeadChatId || s.tgChatId, html);
+        if (!sendError) record('info', 'alert sent', lead.id, lead.title, { msSinceSeen: Date.now() - now });
+        editLog(log => log.map(e => (e.id === lead.id ? { ...e, sent: !sendError, sendError } : e)));
+      });
     }
-    log.unshift({ t: now, id: lead.id, title: lead.title, age: lead.ageText, qty: lead.qty?.text || '', place: [lead.city, lead.state].filter(Boolean).join(', '), via: source, backlog, ...d });
+    rows.unshift({ t: now, id: lead.id, title: lead.title, age: lead.ageText, qty: lead.qty?.text || '', place: [lead.city, lead.state].filter(Boolean).join(', '), via: source, backlog, ...d });
     seen[lead.id] = now;
-    // Saved after each alert: Chrome can stop the worker mid-batch, and unsaved leads would all be sent again.
-    if (alert) await chrome.storage.local.set({ seen, log: log.slice(0, 300) });
   }
   const ids = Object.keys(seen);
   if (ids.length > 5000) ids.sort((a, b) => seen[a] - seen[b]).slice(0, ids.length - 5000).forEach(id => delete seen[id]);
-  await chrome.storage.local.set({ seen, log: log.slice(0, 300), lastScanAt: now, warned: {} });
+  // Saved before the alerts go out: if Chrome stops the worker while they are sent, no lead is sent twice.
+  await chrome.storage.local.set({ seen, lastScanAt: now, warned: {} });
+  if (rows.length) editLog(log => [...rows, ...log]);
+  alerts.forEach(later);
   if (Object.keys(warned).length) {
     record('info', 'recovered', '', 'reading leads again');
-    await send(s, s.tgChatId, '<b>RECOVERED:</b> reading leads again.');
+    later(() => send(s, s.tgChatId, '<b>RECOVERED:</b> reading leads again.'));
   }
   await buying?.catch(e => { console.error('buy failed', e); crash('buy', e); }); // reload only after the purchase is settled
   schedule(tab.id, nextDelay(s.refreshSec, s.slotSec, Date.now()));
@@ -217,6 +230,11 @@ async function buy(tab, lead, s, seenAt) {
   else if (r.result === 'wronglead') stop = 'it may have clicked the wrong lead';
   else if ((st.fails = (st.fails || 0) + 1) >= 3) stop = '3 purchase attempts failed in a row';
 
+  const capHit = spent && st.count >= s.buyDailyCap && !st.capTold;
+  if (capHit) st.capTold = true;
+  // shortcut: one-time dump of IndiaMART's raw reply so the BOUGHT message can be tidied; remove once fields are known
+  const firstReply = spent && r.body && !st.rawSent;
+  if (firstReply) st.rawSent = true;
   const { buys = [] } = await chrome.storage.local.get('buys');
   buys.unshift({ t: now, id: lead.id, title: lead.title, result: r.result, msg: r.msg, how: r.how || '' });
   if (stop) st.offReason = stop;
@@ -225,11 +243,17 @@ async function buy(tab, lead, s, seenAt) {
     { title: lead.title, how: r.how, msSinceSeen: took, boughtToday: st.count, cap: s.buyDailyCap, contact: r.contact, phone: r.phone });
   if (stop) record('error', 'auto-buy stopped', lead.id, stop);
   if (r.result === 'limit') record('warning', 'auto-buy paused', lead.id, `until ${new Date(st.pausedUntil).toLocaleTimeString()}`);
+  if (capHit) record('info', 'daily limit', lead.id, `${st.count}/${s.buyDailyCap}`);
   if (stop) {
     const cur = (await get('settings')) || {};
     await chrome.storage.local.set({ settings: { ...cur, autoBuy: false } });
   }
 
+  later(() => reportBuy(lead, r, s, st, { spent, stop, capHit, firstReply, now }));
+}
+
+// The messages about one purchase attempt. Runs in the background, so it must not change buyState: a newer purchase may have.
+async function reportBuy(lead, r, s, st, { spent, stop, capHit, firstReply, now }) {
   const report = formatBuy(lead, r, s, st.count);
   await send(s, s.tgLeadChatId || s.tgChatId, report);
   const warnChat = msg => send(s, s.tgChatId, msg + who(s));
@@ -239,14 +263,8 @@ async function buy(tab, lead, s, seenAt) {
   // Out of credits and IndiaMART's purchase limit hit every profile: one message, not one per profile.
   if (stop && (r.result !== 'nocredit' || await once(`note_${st.day}_nocredit`))) await warnChat(`<b>AUTO-BUY STOPPED:</b> ${esc(stop)}.\n<i>${esc(r.msg || '')}</i>\nCheck the BuyLeads tab, then turn auto-buy back on in the settings.`);
   if (r.result === 'limit' && await once(`note_limit_${Math.floor(now / 900_000)}`)) await warnChat(`<b>AUTO-BUY PAUSED</b> until <code>${new Date(st.pausedUntil).toLocaleTimeString()}</code>: IndiaMART is limiting purchases. Watching continues.`);
-  if (spent && st.count >= s.buyDailyCap && !st.capTold) {
-    await chrome.storage.local.set({ buyState: { ...st, capTold: true } });
-    record('info', 'daily limit', lead.id, `${st.count}/${s.buyDailyCap}`);
-    await warnChat(`<b>DAILY LIMIT REACHED</b> (${st.count}/${s.buyDailyCap}). No more auto-buys today; alerts continue.`);
-  }
-  // shortcut: one-time dump of IndiaMART's raw reply so the BOUGHT message can be tidied; remove once fields are known
-  if (spent && r.body && !st.rawSent && await once('note_rawreply')) {
-    await chrome.storage.local.set({ buyState: { ...(await buyState()), rawSent: true } });
+  if (capHit) await warnChat(`<b>DAILY LIMIT REACHED</b> (${st.count}/${s.buyDailyCap}). No more auto-buys today; alerts continue.`);
+  if (firstReply && await once('note_rawreply')) {
     await warnChat(`<b>FIRST PURCHASE: IndiaMART's raw reply</b> <i>(send this to the developer)</i>\n<pre>${esc(JSON.stringify(r.body).slice(0, 3500))}</pre>`);
   }
 }
@@ -269,7 +287,7 @@ async function warn(s, key, text) {
   warned[key] = Date.now();
   await chrome.storage.local.set({ warned });
   record('warning', 'warning', '', text.replace(/<[^>]+>/g, ''));
-  await send(s, s.tgChatId, text + who(s));
+  later(() => send(s, s.tgChatId, text + who(s)));
 }
 
 // Which profile a status message comes from, when several run.

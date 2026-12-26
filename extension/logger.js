@@ -1,6 +1,6 @@
 // Sends what the bot does to one Google Sheet (logging/Code.gs). Rows wait in storage until the sheet
 // confirms them, so a network drop loses nothing. Logging never makes the bot wait for the network.
-const MAX_WAITING = 5000;
+const MAX_WAITING = 1000; // Chrome gives the extension 10 MB in all; when that is full, saving a lead before buying it fails
 
 // Returns '' when the sheet saved the rows, otherwise the error text.
 export async function postRows(url, rows) {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DEFAULTS, extractBlData, normalizeLead, decide, parseAge, parseQty, nextDelay, formatAlert, formatHealth, whatsapp, seal, unseal } from '../extension/lib.js';
+import { DEFAULTS, extractBlData, normalizeLead, decide, parseAge, parseQty, nextDelay, formatAlert, formatHealth, telegram, whatsapp, seal, unseal } from '../extension/lib.js';
 
 // Fixture: the BuyLeads page saved from the real account (Relevant tab, 5 Dec 2026).
 const html = readFileSync(new URL('../BuyLeads.html', import.meta.url), 'utf8');
@@ -262,4 +262,18 @@ test('sealed settings open only with the right password', async () => {
   const sealed = await seal({ tgToken: 'abc' }, 'right');
   assert.deepEqual(await unseal(sealed, 'right'), { tgToken: 'abc' });
   await assert.rejects(unseal(sealed, 'wrong'));
+});
+
+test('Telegram: a message that gets no answer is given up after 10 s', async () => {
+  const { fetch } = globalThis, { timeout } = AbortSignal;
+  let ms;
+  AbortSignal.timeout = n => { ms = n; return AbortSignal.abort(); };
+  globalThis.fetch = async (_url, o) => { o.signal.throwIfAborted(); return new Response('{}'); };
+  try {
+    assert.equal(await telegram('t', '1', 'x'), 'could not reach Telegram');
+    assert.equal(ms, 10_000);
+  } finally {
+    globalThis.fetch = fetch;
+    AbortSignal.timeout = timeout;
+  }
 });

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 // Runs the real background.js against a stand-in chrome and Telegram.
 const store = { settings: { tgToken: 't', tgChatId: '1' }, seen: { 1: 1 } };
 const ev = { addListener() {} };
-let onMessage, sent = [], waSent = [], hangAfter = Infinity, clicks = [];
+let onMessage, sent = [], waSent = [], hangAfter = Infinity, clicks = [], reloads = 0;
+let tgGate = null, waGate = null; // set to a promise to make that service not answer until it resolves
 // Stand-in for the profile lock helper; `claims` holds what other profiles already claimed.
 let helperOn = false;
 const claims = new Set();
@@ -30,12 +31,13 @@ globalThis.chrome = {
   },
   action: { onClicked: ev, setBadgeText() {}, setBadgeBackgroundColor() {} },
   runtime: { getManifest: () => ({ version: '1' }), onInstalled: ev, onStartup: ev, onMessage: { addListener: f => { onMessage = f; } }, connectNative },
-  alarms: { onAlarm: ev, create() {}, clear() {} },
+  alarms: { onAlarm: ev, create() {}, clear() { reloads++; } }, // schedule() clears the old alarm first
   tabs: { sendMessage: async (_tab, m) => { if (m.type === 'buy') clicks.push(m.id); return 'ok'; } },
 };
 globalThis.setTimeout = (real => (f, ms) => real(f, ms).unref())(setTimeout); // a pending reload must not hold the test open
 globalThis.fetch = async (url, o) => {
-  if (url.includes('/waInstance')) { waSent.push(JSON.parse(o.body)); return new Response('{}'); }
+  if (url.includes('/waInstance')) { await waGate; waSent.push(JSON.parse(o.body)); return new Response('{}'); }
+  await tgGate;
   if (sent.length >= hangAfter) return new Promise(() => {}); // as if Chrome stopped the worker here
   sent.push(JSON.parse(o.body).text);
   return new Response('{}');
@@ -127,10 +129,42 @@ test('clicks with no answer count toward the daily limit and never switch auto-b
   assert.match(waSent[0].message, /^\*CLICKED, NOT CONFIRMED\*/);
 });
 
-// Last: it leaves the scan queue hanging on purpose.
-test('alerts already sent are remembered even if the worker dies mid-batch', async () => {
+test('a stuck Telegram or WhatsApp never delays a click or the next page reload', async () => {
+  const buyNow = async (_tab, m) => {
+    if (m.type !== 'buy') return 'ok';
+    clicks.push(m.id);
+    queueMicrotask(() => onMessage({ type: 'buyreply', ofrid: m.id, status: 200, text: '{"Flag":1,"Status":"Success"}' }, { tab: { id: 1 } }));
+    return { ok: true, how: 'id' };
+  };
+  chrome.tabs.sendMessage = buyNow;
+  claims.clear();
+  Object.assign(store, { buyState: {}, buys: [], log: [] });
+  for (const [service, block] of [['telegram', p => { tgGate = p; }], ['whatsapp', p => { waGate = p; }]]) {
+    const n = service === 'telegram' ? 70 : 80;
+    let release;
+    block(new Promise(ok => { release = ok; }));
+    sent = []; waSent = []; clicks = []; reloads = 0;
+    await scan([[`${n}`, '1 min ago', '5 piece'], [`${n + 1}`, '1 min ago', '100 piece']]); // an alert and a purchase report get stuck
+    await scan([[`${n + 2}`, '1 min ago', '100 piece']]);
+    assert.deepEqual(clicks, [`${n + 1}`, `${n + 2}`], service);
+    assert.equal(reloads, 2, service);
+    assert.equal(waSent.length, 0, service);
+    block(null);
+    release();
+    for (let i = 0; i < 100; i++) await new Promise(setImmediate);
+    assert.equal(waSent.length, 2, service); // nothing is lost, only later
+    assert.equal(sent.filter(m => m.includes('BOUGHT')).length, 2, service);
+    assert.ok(store.log.filter(e => +e.id >= n && +e.id <= n + 2).every(e => e.sent === true), service);
+  }
+  assert.equal(store.buyState.count, 4);
+  assert.equal(store.buyState.rawSent, true);
+});
+
+// Last: it leaves the message queue hanging on purpose.
+test('leads are saved before their alerts go out, so a worker that dies mid-batch never sends them twice', async () => {
   sent = [];
   hangAfter = 2;
   await scan([['20', '1 min ago'], ['21', '1 min ago'], ['22', '1 min ago']]);
-  assert.deepEqual(['20', '21', '22'].map(id => !!store.seen[id]), [true, true, false]);
+  assert.deepEqual(['20', '21', '22'].map(id => !!store.seen[id]), [true, true, true]);
+  assert.equal(sent.length, 2);
 });
