@@ -29,6 +29,8 @@ export const DEFAULTS = {
   waId: '',
   waToken: '',
   waChatId: '', // a phone number with country code, or a group ID ending in @g.us
+  logName: '', // shown in the log sheet, to tell laptops and profiles apart
+  logUrl: '', // Apps Script link of the log sheet, with its key; empty = no sheet
   healthMin: 0, // "still running" message every N minutes; 0 = off
   autoBuy: false, // click "Contact Buyer Now" on matching leads; spends credits, so off until the user turns it on
   buyHot: true,
@@ -322,7 +324,7 @@ export async function whatsapp({ waUrl, waId, waToken, waChatId }, html) {
 }
 
 // The bot tokens and chat IDs, encrypted with a password so they can live in the public repo.
-export const SEALED = 'JOTYWGb/wLZ/+t4Ww9DW+S8ky7duls6fp+UlvdJQtrhIBuFNAw2jpTZwSYrqjFZ1POhhrobB3W/2kHhWUVoiwHt+ufzaWyi1oGM2czsws2683ZYCaciAhwTQ8kvfkwCWAS0B9YEsY+7Rxk7uHHJUCOA7Mc3O960L2mNA5dzSEGXLIU0RNfenUfx8PN+KiWl/KZSWwzc7GEHYONbvKybXct3HSDUtR9UdchTShPngETSVOhCskmA7bqoM7HGm8NyUnPlfPMuw6ZTsX06V5+JxqqaxdmI6JZQx8OOlyUHt3/MMStSlvMRMQRodClv++TzC5pEeeu++RAeQYbe+fjwWP8j4W4XZlhEKW4zx2D/tvMj3TdrCUqVBtOP4n6g+iC6Q/OTg';
+export const SEALED = 'PGzsZ+jocLyRqNJ3/rCo89U9pijIA6XnwlCEKZDv+p01UVmmIif6wdSH6C2wPEEjTKHo7UUy05WLh7M4YsoaSuSqX7/ADAkPteNgxfLkk74xJ2FljdMQRyAZ0bjV3U6DkydBYL7RP643x3hc78GEEhIHkoT8L7uWB4JdYya6oOhe8ELzfV6wyjAvrK0w35GDbgTUIofmtuM6NdSQpJB4BVKRC/syU1FPuzjznWwXoybz0iqWL0XqM66FJ5ydBdgGBtO2OMVYerrPDmxRnAcf0mvJPX9wv51CtSVygz2T1wq/j53iOD5ga+yAAhgXSOuEF/1aIlnp4HHGswvqB/u817mAfsVFzOZSHpRE/YMnW2JBW8w6or31vvtY9d4QXM8YX67gAmv4SG36HUapSpeABXUxGsrIiZ1wbhfz4cJFoF2ER8ZnabznwxhBvwbyRe/K4g+LY/htEx1GXJKD2bcD+y5druWdjtO1MEIzxA7gQtchXpbB//+8le+o6Nu8rMucX3jznVmO3hET5/QnHWhdB/VVeLCjnX3BPxirVEBVaaEzd4DSOhcyFSi+';
 
 const sealKey = async (password, salt) => crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600_000 },
   await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']),

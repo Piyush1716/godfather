@@ -2,6 +2,7 @@
 # Chrome starts one copy per profile (native messaging) and keeps it running; all copies share one folder.
 # claim: creates the file <key>; Windows lets exactly one process create it, so exactly one profile gets ok=true.
 # count: how many files start with <key> (e.g. today's purchases from all profiles).
+# name: this computer's name, for the log sheet (Chrome doesn't tell extensions).
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:LOCALAPPDATA 'BuyLeadWatcher-lock\claims'
 [void][IO.Directory]::CreateDirectory($dir)
@@ -30,6 +31,7 @@ while ($true) {
     $path = Join-Path $dir $m.key
     try {
       if ($m.op -eq 'claim') { [IO.File]::Open($path, 'CreateNew').Dispose(); $r.ok = $true }
+      elseif ($m.op -eq 'name') { $r.ok = $true; $r.name = $env:COMPUTERNAME }
       elseif ($m.op -eq 'count') { $r.ok = $true; $r.n = @(Get-ChildItem $dir -Filter "$($m.key)*" -File).Count }
       else { $r.err = 'bad op' }
     } catch {

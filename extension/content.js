@@ -1,5 +1,10 @@
 // Runs on the BuyLeads page: forwards every lead capture from page-hook.js to the background,
 // and reloads the page when the background says so.
+// Our own crashes go to the log sheet (not the page's).
+addEventListener('error', e => {
+  if (e.filename?.startsWith('chrome-extension://')) chrome.runtime.sendMessage({ type: 'error', where: 'BuyLeads page', message: e.message });
+});
+
 let lastInput = 0;
 for (const ev of ['mousedown', 'keydown', 'touchstart']) { // scrolling deliberately does not pause
   addEventListener(ev, () => { lastInput = Date.now(); }, { capture: true, passive: true });

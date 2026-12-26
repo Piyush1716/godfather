@@ -84,6 +84,14 @@
   <label>Send to <input type="text" id="waChatId" placeholder="919876543210 or a group ID ending in @g.us"></label>
 </fieldset>
 
+<fieldset>
+  <h2 style="margin-top:0">Log sheet</h2>
+  <div class="hint">Everything the bot does is added to one Google Sheet. Setup: README, "Log sheet".</div>
+  <label>This laptop / profile name <input type="text" id="logName" placeholder="blank = the computer's name"></label>
+  <label>Sheet link <input type="password" id="logUrl" placeholder="https://script.google.com/macros/s/…/exec?key=…"></label>
+  <div id="logStatus" class="hint" style="font-weight:600"></div>
+</fieldset>
+
 <button id="save">Save</button><button id="test">Send test alert</button><span id="status"></span>
 
 <h2>Purchases</h2>

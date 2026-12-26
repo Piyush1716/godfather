@@ -29,7 +29,7 @@ globalThis.chrome = {
     },
   },
   action: { onClicked: ev, setBadgeText() {}, setBadgeBackgroundColor() {} },
-  runtime: { onInstalled: ev, onStartup: ev, onMessage: { addListener: f => { onMessage = f; } }, connectNative },
+  runtime: { getManifest: () => ({ version: '1' }), onInstalled: ev, onStartup: ev, onMessage: { addListener: f => { onMessage = f; } }, connectNative },
   alarms: { onAlarm: ev, create() {}, clear() {} },
   tabs: { sendMessage: async (_tab, m) => { if (m.type === 'buy') clicks.push(m.id); return 'ok'; } },
 };

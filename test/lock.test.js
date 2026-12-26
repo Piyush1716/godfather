@@ -46,6 +46,7 @@ test('two profiles claiming the same lead: exactly one wins', { skip: !win, time
     await b.ask('claim', 'spent_2026-12-21_2');
     await a.ask('claim', 'spent_2026-12-20_3');
     assert.equal((await b.ask('count', 'spent_2026-12-21_')).n, 2);
+    assert.equal((await a.ask('name', 'pc')).name, process.env.COMPUTERNAME);
     assert.ok((await a.ask('claim', '../evil')).err); // keys can't leave the folder
   } finally {
     a.close();

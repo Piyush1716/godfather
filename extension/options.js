@@ -1,10 +1,11 @@
 import { DEFAULTS, SEALED, unseal, telegram, whatsapp, isNewer, buyLabel } from './lib.js';
+import { postRows, makeRow } from './logger.js';
 
 const $ = id => document.getElementById(id);
 const LISTS = ['keywords', 'skipWords'];
 const NUMS = ['refreshSec', 'slotSec', 'maxAgeMin', 'minQtyPieces', 'hotQtyPieces', 'healthMin', 'buyDailyCap'];
 const BOOLS = ['enabled', 'autoBuy', 'buyHot', 'buyMedium'];
-const TEXTS = ['tgToken', 'tgChatId', 'tgLeadChatId', 'waUrl', 'waId', 'waToken', 'waChatId'];
+const TEXTS = ['tgToken', 'tgChatId', 'tgLeadChatId', 'waUrl', 'waId', 'waToken', 'waChatId', 'logName', 'logUrl'];
 const status = msg => { $('status').textContent = msg; setTimeout(() => ($('status').textContent = ''), 4000); };
 
 async function load() {
@@ -67,7 +68,8 @@ $('test').onclick = async () => {
   const after = await saved();
   ['tgChatId', 'tgLeadChatId'].forEach(k => { if (after[k] !== before[k]) $(k).value = after[k]; }); // Telegram moved a group to a new ID
   const waErr = await whatsapp(s, '<b>BuyLead Watcher connected.</b>\n<i>Bought leads will arrive here.</i>');
-  const failed = [err && `Telegram: ${err}`, waErr && `WhatsApp: ${waErr}`].filter(Boolean).join(' · ');
+  const logErr = s.logUrl && await postRows(s.logUrl, [await makeRow(s, 'info', 'test', '', 'test row from the settings page')]);
+  const failed = [err && `Telegram: ${err}`, waErr && `WhatsApp: ${waErr}`, logErr && `Log sheet: ${logErr}`].filter(Boolean).join(' · ');
   status(failed ? `Failed: ${failed}` : 'Test alert sent ✓ (alerts use the saved settings: click Save if you changed them)');
 };
 
@@ -117,7 +119,18 @@ async function renderBuys() {
   }));
 }
 
+addEventListener('error', e => chrome.runtime.sendMessage({ type: 'error', where: 'settings page', message: e.message }));
+
+async function renderLogSheet() {
+  const { outbox = [], logError, settings: cur, pcName } = await chrome.storage.local.get(['outbox', 'logError', 'settings', 'pcName']);
+  if (pcName) $('logName').placeholder = `blank = ${pcName}`;
+  $('logStatus').textContent = !cur?.logUrl ? 'Not set up: nothing is being logged to a sheet.'
+    : logError ? `❌ ${logError}. ${outbox.length} rows are waiting and will be sent when it works.`
+      : `✅ Logging · ${outbox.length} rows waiting to be sent.`;
+}
+
 chrome.storage.onChanged.addListener(ch => {
+  if (ch.outbox || ch.logError || ch.settings) renderLogSheet();
   if (ch.settings) $('autoBuy').checked = !!ch.settings.newValue?.autoBuy; // auto-buy may switch itself off
   if (ch.buys || ch.buyState || ch.settings) renderBuys();
   if (ch.log) renderLog();
@@ -150,3 +163,4 @@ renderUpdate();
 renderLog();
 renderPage();
 renderBuys();
+renderLogSheet();

@@ -61,6 +61,20 @@ Settings and keywords are kept.
 
 In the watcher settings, type the **Setup password**, click **Fill Telegram and WhatsApp settings**, then **Save**.
 
+## Log sheet
+Every laptop and profile writes what it does to one Google Sheet: each new lead, alert, buy decision, click, IndiaMART's raw reply, purchase (with the buyer's contact), warning, error, settings change, and a health row every 15 minutes. Nothing is deleted. After 500,000 rows the script starts a new file in the same Drive. Share the sheet only with people who may see buyer contacts.
+
+Set up once:
+1. Create a Google Sheet, then **Extensions → Apps Script**. Paste in [logging/Code.gs](logging/Code.gs) and replace `CHANGE-ME` with a long random text.
+2. **Deploy → New deployment → Web app**. Execute as **Me**, access **Anyone**. Approve the permissions and copy the link.
+3. Add your key to the end of the link: `…/exec?key=YOUR-TEXT`.
+4. To have **Fill settings** (setup password) fill the link on every laptop: run `node logging/add-to-setup-password.mjs`, then commit and push `extension/lib.js`. Or paste the link into each profile by hand.
+5. In each profile's settings, click **Save** (rows are named after the computer; fill **laptop / profile name** only to override it), then **Send test alert**. A `test` row appears in the sheet.
+
+If you change `Code.gs` later: **Deploy → Manage deployments → Edit → New version** (the link stays the same).
+
+A laptop that is off or asleep can't log; its health rows stop.
+
 ## WhatsApp for bought leads (optional)
 
 Each time auto-buy buys a lead (or clicks and gets no answer), the same report also goes to WhatsApp. It uses the free GREEN-API Developer plan (3 chats) and a spare WhatsApp number.

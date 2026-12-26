@@ -1,28 +1,51 @@
 import { DEFAULTS, normalizeLead, decide, formatAlert, formatHealth, nextDelay, telegram, esc, UPDATE_REPO, isNewer, buyBlock, parseBuyText, readBuyReply, pickContact, formatBuy, whatsapp } from './lib.js';
+import { log as record, flush } from './logger.js';
 
 const BL_URL = 'https://seller.indiamart.com/bltxn/*';
 const get = async k => (await chrome.storage.local.get(k))[k];
 const settings = async () => ({ ...DEFAULTS, ...(await get('settings')) });
+const crash = (where, e) => record('error', 'code error', '', `${where}: ${e?.message || e}`, { stack: String(e?.stack || '').slice(0, 2000) });
+globalThis.addEventListener?.('error', e => crash('background', e.error || e.message));
+globalThis.addEventListener?.('unhandledrejection', e => crash('background', e.reason));
+// Every Telegram message goes through here, so a failed one is always in the log.
+async function send(s, chatId, html) {
+  const error = await telegram(s.tgToken, chatId, html);
+  if (error) record('error', 'telegram failed', '', error, { text: html.slice(0, 500) });
+  return error;
+}
 
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(d => {
+  record('info', 'extension', '', d?.reason === 'update' ? 'updated or reloaded' : d?.reason || 'installed');
   chrome.alarms.create('heartbeat', { periodInMinutes: 1 });
   reloadAll(); // after an update the open BuyLeads tabs still run the old page scripts
   refreshBadge();
 });
-chrome.runtime.onStartup.addListener(() => { chrome.alarms.create('heartbeat', { periodInMinutes: 1 }); refreshBadge(); });
+chrome.runtime.onStartup.addListener(() => { record('info', 'extension', '', 'Chrome started'); chrome.alarms.create('heartbeat', { periodInMinutes: 1 }); refreshBadge(); });
 chrome.storage.onChanged.addListener(ch => { if (ch.settings || ch.buyState || ch.updateAvailable) refreshBadge(); });
+chrome.storage.onChanged.addListener(ch => { if (ch.settings) logSettings(ch.settings.oldValue, ch.settings.newValue); });
+
+// Which settings changed, whoever changed them. Secrets are named, never shown.
+function logSettings(before, after) {
+  const a = { ...DEFAULTS, ...before }, b = { ...DEFAULTS, ...after }, changed = {};
+  for (const k in b) {
+    if (JSON.stringify(a[k]) === JSON.stringify(b[k])) continue;
+    changed[k] = /token|logUrl/i.test(k) ? '(changed)' : [a[k], b[k]];
+  }
+  if (Object.keys(changed).length) record('info', 'settings changed', '', Object.keys(changed).join(', '), changed);
+}
 
 // Scans are serialised so two tabs can't race on the seen-list and double-alert (or double-buy).
 let queue = Promise.resolve();
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg.type === 'scan' && sender.tab) queue = queue.then(() => onScan(msg, sender.tab)).catch(e => console.error('scan failed', e));
+  if (msg.type === 'scan' && sender.tab) queue = queue.then(() => onScan(msg, sender.tab)).catch(e => { console.error('scan failed', e); crash('scan', e); });
   if (msg.type === 'buyreply' && sender.tab) onBuyReply(msg, sender.tab);
   if (msg.type === 'kick') { reloadAll(); clearBuyStop(); }
+  if (msg.type === 'error') crash(msg.where, msg);
 });
 
 chrome.alarms.onAlarm.addListener(a => {
-  if (a.name === 'heartbeat') { heartbeat(); checkUpdate(); refreshBadge(); }
+  if (a.name === 'heartbeat') { heartbeat(); checkUpdate(); refreshBadge(); logHealth().then(flush); }
   if (a.name.startsWith('reload:')) reloadTab(+a.name.slice(7));
 });
 
@@ -36,11 +59,14 @@ async function onScan({ json, source, diag, visible }, tab) {
     if (!data) problem = 'lead data found but could not be read';
   }
   // Counters to learn how often loads come back empty, and whether tab visibility matters.
-  const { stats = {}, lastScanAt = 0 } = await chrome.storage.local.get(['stats', 'lastScanAt']);
+  const { stats = {}, lastScanAt = 0, lastPage } = await chrome.storage.local.get(['stats', 'lastScanAt', 'lastPage']);
   const bump = k => { stats[k] = (stats[k] || 0) + 1; };
   if (source === 'push') bump('via_push');
   else { bump(`${problem ? 'empty' : 'ok'}_${visible || '?'}`); if (!problem) bump('via_' + source); }
   await chrome.storage.local.set({ stats, lastPage: { t: Date.now(), url: tab.url, problem, source, visible, count: data?.response?.DisplayList?.length ?? 0, diag } });
+  // Only when it changes: a logged-out tab would otherwise write a row every minute.
+  if (problem && problem !== lastPage?.problem) record('warning', 'page problem', '', problem, { url: tab.url, visible, diag });
+  if (!problem && lastPage?.problem) record('info', 'page ok', '', `lead data is readable again (via ${source})`);
   if (problem) {
     // One empty load is common; only warn, and slow down, once nothing has worked for 3 minutes.
     const stale = Date.now() - lastScanAt > 3 * 60_000;
@@ -50,6 +76,7 @@ async function onScan({ json, source, diag, visible }, tab) {
   const list = Array.isArray(data.response?.DisplayList) ? data.response.DisplayList : []; // no new leads is normal, not an error
   if (data.rateLimit?.isActive) {
     const sec = (+data.rateLimit.retryAfterSeconds || 900) + 60;
+    record('warning', 'rate limit', '', `IndiaMART blocked reloads for ${sec} s`, data.rateLimit);
     await warn(s, 'ratelimit', `<b>RATE LIMIT:</b> IndiaMART blocked reloads. Pausing <code>${Math.ceil(sec / 60)} min</code>.`);
     return schedule(tab.id, sec * 1000);
   }
@@ -83,14 +110,21 @@ async function onScan({ json, source, diag, visible }, tab) {
     pick = x;
   }
   if (pick) { seen[pick.lead.id] = now; await chrome.storage.local.set({ seen }); } // never buy the same lead twice
-  const buying = pick ? buy(tab, pick.lead, s) : null;
+  const buying = pick ? buy(tab, pick.lead, s, now) : null;
   for (const x of fresh) {
     const { lead, d, backlog } = x;
     // shortcut: "via" line is for diagnosing data sources; drop it once the source question is settled
-    const send = !backlog && d.action !== 'ignore'; // catalog views: no alert at all
+    const alert = !backlog && d.action !== 'ignore'; // catalog views: no alert at all
     // Another profile already sent this lead (and buys it, if a profile can): stay quiet.
-    if (send && (await ask('claim', 'msg_' + lead.id))?.ok === false) d.dup = true;
-    else if (send) {
+    if (alert && (await ask('claim', 'msg_' + lead.id))?.ok === false) d.dup = true;
+    // The full lead is logged once per PC; the other profiles only note that they saw it.
+    if (d.dup || (!alert && (await ask('claim', 'log_' + lead.id))?.ok === false)) record('info', 'duplicate lead', lead.id, lead.title);
+    else record('info', 'new lead', lead.id, lead.title, { tier: d.tier, reason: d.reason, keyword: d.keyword, old: backlog, via: source, category: lead.category, qty: lead.qty?.text, value: lead.orderValue, city: lead.city, state: lead.state, age: lead.ageText, desc: lead.desc, specs: lead.specs });
+    if (!backlog && (x === pick || d.action === 'alert')) {
+      const why = x === pick ? 'buying' : 'not buying: ' + (x.taken ? 'another profile is buying it' : x.why || buyBlock(lead, d, s, st, now) || 'already buying another lead from the same page load');
+      record('info', 'buy decision', lead.id, why, { autoBuy: s.autoBuy, boughtToday: st.count, cap: s.buyDailyCap });
+    }
+    if (alert && !d.dup) {
       let note = '';
       if (x === pick) note = '\n<b>Auto-buy: clicking Contact Buyer Now…</b>';
       else if (d.action === 'alert' && !x.taken) { // a match we don't buy: say why
@@ -100,19 +134,23 @@ async function onScan({ json, source, diag, visible }, tab) {
           note = `\n<i>Not auto-buying: ${esc(why)}${!s.autoBuy && st.offReason ? ` (it stopped itself: ${esc(st.offReason)})` : ''}</i>`;
         }
       }
-      d.sendError = await telegram(s.tgToken, s.tgLeadChatId || s.tgChatId, formatAlert(lead, d, s, tab.url) + `\n<i>via ${source}</i>` + note);
+      d.sendError = await send(s, s.tgLeadChatId || s.tgChatId, formatAlert(lead, d, s, tab.url) + `\n<i>via ${source}</i>` + note);
       d.sent = !d.sendError;
+      if (d.sent) record('info', 'alert sent', lead.id, lead.title, { msSinceSeen: Date.now() - now });
     }
     log.unshift({ t: now, id: lead.id, title: lead.title, age: lead.ageText, qty: lead.qty?.text || '', place: [lead.city, lead.state].filter(Boolean).join(', '), via: source, backlog, ...d });
     seen[lead.id] = now;
     // Saved after each alert: Chrome can stop the worker mid-batch, and unsaved leads would all be sent again.
-    if (send) await chrome.storage.local.set({ seen, log: log.slice(0, 300) });
+    if (alert) await chrome.storage.local.set({ seen, log: log.slice(0, 300) });
   }
   const ids = Object.keys(seen);
   if (ids.length > 5000) ids.sort((a, b) => seen[a] - seen[b]).slice(0, ids.length - 5000).forEach(id => delete seen[id]);
   await chrome.storage.local.set({ seen, log: log.slice(0, 300), lastScanAt: now, warned: {} });
-  if (Object.keys(warned).length) await telegram(s.tgToken, s.tgChatId, '<b>RECOVERED:</b> reading leads again.');
-  await buying?.catch(e => console.error('buy failed', e)); // reload only after the purchase is settled
+  if (Object.keys(warned).length) {
+    record('info', 'recovered', '', 'reading leads again');
+    await send(s, s.tgChatId, '<b>RECOVERED:</b> reading leads again.');
+  }
+  await buying?.catch(e => { console.error('buy failed', e); crash('buy', e); }); // reload only after the purchase is settled
   schedule(tab.id, nextDelay(s.refreshSec, s.slotSec, Date.now()));
 }
 
@@ -134,6 +172,7 @@ async function clearBuyStop() { // the user saved settings with auto-buy on: for
 let pending = null; // the purchase waiting for IndiaMART's answer
 function onBuyReply(msg, tab) {
   chrome.storage.local.set({ lastBuyReply: { t: Date.now(), ...msg } }); // also manual purchases: for diagnosis
+  record('info', pending?.tabId === tab.id ? 'buy reply' : 'manual purchase (or late reply)', msg.ofrid, `HTTP ${msg.status}`, { raw: msg.text });
   if (pending?.tabId === tab.id) pending.done(msg);
 }
 
@@ -142,6 +181,7 @@ async function attemptBuy(tab, lead) {
   try {
     let click;
     try { click = await chrome.tabs.sendMessage(tab.id, { type: 'buy', id: lead.id, title: lead.title }); } catch { /* tab gone */ }
+    record(click?.ok ? 'info' : 'error', 'click', lead.id, click?.ok ? `clicked, button found by ${click.how}` : click?.error || 'the BuyLeads tab did not answer');
     if (click?.error === 'locked') return { result: 'limit', msg: 'IndiaMART is blocking purchases for now', until: click.retryAt };
     if (!click?.ok) return { result: 'failed', msg: click?.error || 'the BuyLeads tab did not answer' };
     const reply = await replied;
@@ -157,8 +197,9 @@ async function attemptBuy(tab, lead) {
   }
 }
 
-async function buy(tab, lead, s) {
+async function buy(tab, lead, s, seenAt) {
   const r = await attemptBuy(tab, lead);
+  const took = Date.now() - seenAt;
   const st = await buyState();
   const now = Date.now();
   // An unanswered click has usually bought the lead, so it counts against the daily limit.
@@ -180,21 +221,27 @@ async function buy(tab, lead, s) {
   buys.unshift({ t: now, id: lead.id, title: lead.title, result: r.result, msg: r.msg, how: r.how || '' });
   if (stop) st.offReason = stop;
   await chrome.storage.local.set({ buyState: st, buys: buys.slice(0, 100) });
+  record(r.result === 'bought' || r.result === 'missed' ? 'info' : 'warning', 'purchase', lead.id, `${r.result}${r.msg ? ': ' + r.msg : ''}`,
+    { title: lead.title, how: r.how, msSinceSeen: took, boughtToday: st.count, cap: s.buyDailyCap, contact: r.contact, phone: r.phone });
+  if (stop) record('error', 'auto-buy stopped', lead.id, stop);
+  if (r.result === 'limit') record('warning', 'auto-buy paused', lead.id, `until ${new Date(st.pausedUntil).toLocaleTimeString()}`);
   if (stop) {
     const cur = (await get('settings')) || {};
     await chrome.storage.local.set({ settings: { ...cur, autoBuy: false } });
   }
 
   const report = formatBuy(lead, r, s, st.count);
-  await telegram(s.tgToken, s.tgLeadChatId || s.tgChatId, report);
-  const warnChat = msg => telegram(s.tgToken, s.tgChatId, msg + who(s));
+  await send(s, s.tgLeadChatId || s.tgChatId, report);
+  const warnChat = msg => send(s, s.tgChatId, msg + who(s));
   const waError = spent ? await whatsapp(s, report) : '';
+  if (spent && s.waToken) record(waError ? 'error' : 'info', 'whatsapp', lead.id, waError || 'sent');
   if (waError) await warnChat(`<b>WHATSAPP FAILED:</b> ${esc(waError)}`);
   // Out of credits and IndiaMART's purchase limit hit every profile: one message, not one per profile.
   if (stop && (r.result !== 'nocredit' || await once(`note_${st.day}_nocredit`))) await warnChat(`<b>AUTO-BUY STOPPED:</b> ${esc(stop)}.\n<i>${esc(r.msg || '')}</i>\nCheck the BuyLeads tab, then turn auto-buy back on in the settings.`);
   if (r.result === 'limit' && await once(`note_limit_${Math.floor(now / 900_000)}`)) await warnChat(`<b>AUTO-BUY PAUSED</b> until <code>${new Date(st.pausedUntil).toLocaleTimeString()}</code>: IndiaMART is limiting purchases. Watching continues.`);
   if (spent && st.count >= s.buyDailyCap && !st.capTold) {
     await chrome.storage.local.set({ buyState: { ...st, capTold: true } });
+    record('info', 'daily limit', lead.id, `${st.count}/${s.buyDailyCap}`);
     await warnChat(`<b>DAILY LIMIT REACHED</b> (${st.count}/${s.buyDailyCap}). No more auto-buys today; alerts continue.`);
   }
   // shortcut: one-time dump of IndiaMART's raw reply so the BOUGHT message can be tidied; remove once fields are known
@@ -221,7 +268,8 @@ async function warn(s, key, text) {
   if (Date.now() - (warned[key] || 0) < 30 * 60_000) return;
   warned[key] = Date.now();
   await chrome.storage.local.set({ warned });
-  await telegram(s.tgToken, s.tgChatId, text + who(s));
+  record('warning', 'warning', '', text.replace(/<[^>]+>/g, ''));
+  await send(s, s.tgChatId, text + who(s));
 }
 
 // Which profile a status message comes from, when several run.
@@ -236,10 +284,11 @@ function ask(op, key) {
     try {
       if (!lockPort) {
         lockPort = chrome.runtime.connectNative('com.blw.lock');
-        lockPort.onMessage.addListener(m => { lockWait[m.id]?.(m.err ? null : m); delete lockWait[m.id]; });
+        lockPort.onMessage.addListener(m => { lockState(!m.err); lockWait[m.id]?.(m.err ? null : m); delete lockWait[m.id]; });
         lockPort.onDisconnect.addListener(() => {
           void chrome.runtime.lastError; // "host not found" when not installed
           lockPort = null;
+          lockState(false);
           for (const id in lockWait) { lockWait[id](null); delete lockWait[id]; }
         });
       }
@@ -253,9 +302,21 @@ function ask(op, key) {
     }
   });
 }
+// Logged only when it changes, not on every question.
+let lockUp;
+async function lockState(up) {
+  if (up === lockUp) return;
+  lockUp = up;
+  const before = await get('lockUp');
+  if (before === up) return;
+  await chrome.storage.local.set({ lockUp: up });
+  record(up ? 'info' : 'warning', 'lock helper', '', up ? 'answering' : 'not answering');
+}
+
 // Claims a one-off message for all profiles; true when this profile should send it (or there is no helper).
 const once = async key => (await ask('claim', key))?.ok !== false;
-ask('count', 'warmup'); // start the helper now, not when the first lead arrives
+// Also starts the helper now, not when the first lead arrives. The computer name labels this laptop's log rows.
+ask('name', 'pc').then(m => m?.name && chrome.storage.local.set({ pcName: m.name }));
 
 const timers = {};
 function schedule(tabId, ms) {
@@ -266,9 +327,13 @@ function schedule(tabId, ms) {
   else timers[tabId] = setTimeout(() => reloadTab(tabId), ms);
 }
 
+const busy = {};
 async function reloadTab(tabId) {
   try {
-    if ((await chrome.tabs.sendMessage(tabId, { type: 'reload' })) === 'busy') schedule(tabId, 5000);
+    if ((await chrome.tabs.sendMessage(tabId, { type: 'reload' })) !== 'busy') return void delete busy[tabId];
+    busy[tabId] = (busy[tabId] || 0) + 1;
+    if (busy[tabId] === 12) record('warning', 'reload postponed', '', 'for over a minute: the tab is being used');
+    schedule(tabId, 5000);
   } catch { /* tab closed or left the BuyLeads page; heartbeat will notice */ }
 }
 
@@ -291,10 +356,22 @@ async function checkUpdate() {
     await chrome.storage.local.set({ updateTold: latest });
     if (!(await once('note_update_' + latest))) return; // another profile already told you
     const s = await settings();
-    await telegram(s.tgToken, s.tgChatId, `<b>UPDATE:</b> BuyLead Watcher ${esc(latest)} is ready (you have ${esc(mine)}).\n`
+    await send(s, s.tgChatId, `<b>UPDATE:</b> BuyLead Watcher ${esc(latest)} is ready (you have ${esc(mine)}).\n`
       + `1. Double-click <b>Update BuyLead Watcher</b> on your Desktop <i>(lost it? open <a href="https://github.com/${UPDATE_REPO}/blob/main/BuyLeadWatcher-Setup.bat">this page</a> and click the ↓ download button)</i>.\n`
       + `2. Open the watcher settings in Chrome and click <b>Reload</b>.`);
   } catch { /* offline or repo unreachable: try again next time */ }
+}
+
+// Every 15 min one row in the sheet: a laptop whose rows stop is off, asleep or broken.
+async function logHealth() {
+  const s = await settings();
+  const now = Date.now();
+  const { healthLog = { at: 0 }, stats = {}, log = [], lastScanAt = 0 } = await chrome.storage.local.get(['healthLog', 'stats', 'log', 'lastScanAt']);
+  if (now - healthLog.at < 15 * 60_000) return;
+  await chrome.storage.local.set({ healthLog: { at: now, stats } });
+  const loads = Object.fromEntries(Object.entries(stats).map(([k, v]) => [k, v - (healthLog.stats?.[k] || 0)]).filter(([, v]) => v > 0));
+  await record('info', 'health', '', s.enabled ? (lastScanAt ? `last lead data ${Math.round((now - lastScanAt) / 1000)} s ago` : 'no lead data yet') : 'watching is OFF',
+    { newLeads: log.filter(e => e.t > healthLog.at).length, loads, autoBuy: s.autoBuy });
 }
 
 async function heartbeat() {
@@ -309,7 +386,7 @@ async function heartbeat() {
     if (!lastHealthAt) return chrome.storage.local.set({ lastHealthAt: now });
     if (now - lastHealthAt < s.healthMin * 60_000) return;
     await chrome.storage.local.set({ lastHealthAt: now });
-    return telegram(s.tgToken, s.tgChatId, formatHealth(log, lastHealthAt, lastScanAt, now) + who(s));
+    return send(s, s.tgChatId, formatHealth(log, lastHealthAt, lastScanAt, now) + who(s));
   }
   const tabs = await chrome.tabs.query({ url: BL_URL });
   if (!tabs.length) return warn(s, 'notab', '<b>STOPPED:</b> no BuyLeads tab open <i>(closed or logged out)</i>.');
