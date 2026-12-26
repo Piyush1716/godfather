@@ -57,6 +57,16 @@ When there's a new version, Telegram says so, and the extension icon shows **NEW
 
 Settings and keywords are kept.
 
+## WhatsApp for bought leads (optional)
+
+Each time auto-buy buys a lead (or clicks and gets no answer), the same report also goes to WhatsApp. It uses the free GREEN-API Developer plan (3 chats) and a spare WhatsApp number.
+
+1. At [console.green-api.com](https://console.green-api.com), create a **Developer** instance and scan its QR code with the spare number.
+2. In the watcher settings, fill **API URL**, **Instance ID**, **API token** and **Send to** (your number with country code, or a group ID ending in `@g.us`).
+3. Click **Save**, then **Send test alert**.
+
+To find a group ID, fill `whatsapp-demo/.env` and run `node --env-file=whatsapp-demo/.env whatsapp-demo/demo.mjs`. This is an unofficial API, so WhatsApp can block the sending number.
+
 ## Telegram warnings you may get
 - ⛔ **Rate limit hit**: the watcher pauses automatically until IndiaMART's wait time is over.
 - ⚠️ **No lead data**: you were probably logged out, or IndiaMART changed the page.

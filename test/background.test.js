@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 // Runs the real background.js against a stand-in chrome and Telegram.
 const store = { settings: { tgToken: 't', tgChatId: '1' }, seen: { 1: 1 } };
 const ev = { addListener() {} };
-let onMessage, sent = [], hangAfter = Infinity, clicks = [];
+let onMessage, sent = [], waSent = [], hangAfter = Infinity, clicks = [];
 // Stand-in for the profile lock helper; `claims` holds what other profiles already claimed.
 let helperOn = false;
 const claims = new Set();
@@ -34,7 +34,8 @@ globalThis.chrome = {
   tabs: { sendMessage: async (_tab, m) => { if (m.type === 'buy') clicks.push(m.id); return 'ok'; } },
 };
 globalThis.setTimeout = (real => (f, ms) => real(f, ms).unref())(setTimeout); // a pending reload must not hold the test open
-globalThis.fetch = async (_url, o) => {
+globalThis.fetch = async (url, o) => {
+  if (url.includes('/waInstance')) { waSent.push(JSON.parse(o.body)); return new Response('{}'); }
   if (sent.length >= hangAfter) return new Promise(() => {}); // as if Chrome stopped the worker here
   sent.push(JSON.parse(o.body).text);
   return new Response('{}');
@@ -106,7 +107,8 @@ test('several profiles: the first to claim a lead alerts and buys it; the daily 
 test('clicks with no answer count toward the daily limit and never switch auto-buy off', async () => {
   claims.clear(); // earlier tests left shared purchases behind
   Object.assign(store, { buyState: {}, buys: [], seen: { old: 1 } });
-  Object.assign(store.settings, { autoBuy: true, buyDailyCap: 10 });
+  Object.assign(store.settings, { autoBuy: true, buyDailyCap: 10, waUrl: 'https://x.green-api.com', waId: '1', waToken: 't', waChatId: '123@g.us' });
+  waSent = [];
   helperOn = true;
   store.lockSeen = false;
   chrome.tabs.sendMessage = async (_tab, m) => (m.type === 'buy' ? { ok: true, how: 'id' } : 'ok');
@@ -120,6 +122,9 @@ test('clicks with no answer count toward the daily limit and never switch auto-b
   assert.deepEqual(store.buys.map(b => b.result), Array(4).fill('unconfirmed'));
   assert.equal(store.settings.autoBuy, true);
   assert.equal(store.buyState.count, 4);
+  assert.equal(waSent.length, 4); // one per bought lead, none for plain alerts
+  assert.equal(waSent[0].chatId, '123@g.us');
+  assert.match(waSent[0].message, /^\*CLICKED, NOT CONFIRMED\*/);
 });
 
 // Last: it leaves the scan queue hanging on purpose.

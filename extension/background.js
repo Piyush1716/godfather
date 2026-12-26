@@ -1,4 +1,4 @@
-import { DEFAULTS, normalizeLead, decide, formatAlert, formatHealth, nextDelay, telegram, esc, UPDATE_REPO, isNewer, buyBlock, parseBuyText, readBuyReply, pickContact, formatBuy } from './lib.js';
+import { DEFAULTS, normalizeLead, decide, formatAlert, formatHealth, nextDelay, telegram, esc, UPDATE_REPO, isNewer, buyBlock, parseBuyText, readBuyReply, pickContact, formatBuy, whatsapp } from './lib.js';
 
 const BL_URL = 'https://seller.indiamart.com/bltxn/*';
 const get = async k => (await chrome.storage.local.get(k))[k];
@@ -185,8 +185,11 @@ async function buy(tab, lead, s) {
     await chrome.storage.local.set({ settings: { ...cur, autoBuy: false } });
   }
 
-  await telegram(s.tgToken, s.tgLeadChatId || s.tgChatId, formatBuy(lead, r, s, st.count));
+  const report = formatBuy(lead, r, s, st.count);
+  await telegram(s.tgToken, s.tgLeadChatId || s.tgChatId, report);
   const warnChat = msg => telegram(s.tgToken, s.tgChatId, msg + who(s));
+  const waError = spent ? await whatsapp(s, report) : '';
+  if (waError) await warnChat(`<b>WHATSAPP FAILED:</b> ${esc(waError)}`);
   // Out of credits and IndiaMART's purchase limit hit every profile: one message, not one per profile.
   if (stop && (r.result !== 'nocredit' || await once(`note_${st.day}_nocredit`))) await warnChat(`<b>AUTO-BUY STOPPED:</b> ${esc(stop)}.\n<i>${esc(r.msg || '')}</i>\nCheck the BuyLeads tab, then turn auto-buy back on in the settings.`);
   if (r.result === 'limit' && await once(`note_limit_${Math.floor(now / 900_000)}`)) await warnChat(`<b>AUTO-BUY PAUSED</b> until <code>${new Date(st.pausedUntil).toLocaleTimeString()}</code>: IndiaMART is limiting purchases. Watching continues.`);

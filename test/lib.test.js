@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DEFAULTS, extractBlData, normalizeLead, decide, parseAge, parseQty, nextDelay, formatAlert, formatHealth } from '../extension/lib.js';
+import { DEFAULTS, extractBlData, normalizeLead, decide, parseAge, parseQty, nextDelay, formatAlert, formatHealth, whatsapp } from '../extension/lib.js';
 
 // Fixture: the BuyLeads page saved from the real account (Relevant tab, 5 Dec 2026).
 const html = readFileSync(new URL('../BuyLeads.html', import.meta.url), 'utf8');
@@ -238,4 +238,22 @@ test('page hook clicks the right button and passes on the purchase answer', asyn
   x.send('glusrId=7&ofrid=42&action=purchase');
   x.dispatchEvent(new Event('loadend'));
   assert.deepEqual(replies, [{ ofrid: '42', status: 200, text: '{"Flag":1,"Status":"Success"}' }]);
+});
+
+test('WhatsApp: off when blank, plain text with *bold*, errors returned', async () => {
+  const s = { waUrl: 'https://x.green-api.com/', waId: '1', waToken: 't', waChatId: '+91 98765-43210' };
+  const real = globalThis.fetch;
+  let call;
+  globalThis.fetch = async (url, o) => { call = { url, ...JSON.parse(o.body) }; return new Response('{}'); };
+  try {
+    assert.equal(await whatsapp({}, 'x'), '');
+    assert.equal(await whatsapp({ ...s, waToken: '' }, 'x'), 'fill all four WhatsApp fields');
+    assert.equal(call, undefined);
+    assert.equal(await whatsapp(s, '<b><u>A &amp; B</u></b>\n<i>ok</i> <a href="https://wa.me/91"><b>WhatsApp the buyer</b></a>'), '');
+    assert.deepEqual(call, { url: 'https://x.green-api.com/waInstance1/sendMessage/t', chatId: '919876543210@c.us', message: '*A & B*\n_ok_ *WhatsApp the buyer*: https://wa.me/91' });
+    globalThis.fetch = async () => new Response('bad token', { status: 401 });
+    assert.equal(await whatsapp(s, 'x'), 'HTTP 401 bad token');
+  } finally {
+    globalThis.fetch = real;
+  }
 });

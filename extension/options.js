@@ -1,10 +1,10 @@
-import { DEFAULTS, telegram, isNewer, buyLabel } from './lib.js';
+import { DEFAULTS, telegram, whatsapp, isNewer, buyLabel } from './lib.js';
 
 const $ = id => document.getElementById(id);
 const LISTS = ['keywords', 'skipWords'];
 const NUMS = ['refreshSec', 'slotSec', 'maxAgeMin', 'minQtyPieces', 'hotQtyPieces', 'healthMin', 'buyDailyCap'];
 const BOOLS = ['enabled', 'autoBuy', 'buyHot', 'buyMedium'];
-const TEXTS = ['tgToken', 'tgChatId', 'tgLeadChatId'];
+const TEXTS = ['tgToken', 'tgChatId', 'tgLeadChatId', 'waUrl', 'waId', 'waToken', 'waChatId'];
 const status = msg => { $('status').textContent = msg; setTimeout(() => ($('status').textContent = ''), 4000); };
 
 async function load() {
@@ -57,7 +57,9 @@ $('test').onclick = async () => {
     || (lead && await telegram(s.tgToken, s.tgLeadChatId, '<b>BuyLead Watcher connected.</b>\n<i>Matching leads will arrive here.</i>').then(e => e && `lead chat: ${e}`));
   const after = await saved();
   ['tgChatId', 'tgLeadChatId'].forEach(k => { if (after[k] !== before[k]) $(k).value = after[k]; }); // Telegram moved a group to a new ID
-  status(err ? `Failed: ${err}` : 'Test alert sent ✓ (alerts use the saved chat IDs: click Save if you changed them)');
+  const waErr = await whatsapp(s, '<b>BuyLead Watcher connected.</b>\n<i>Bought leads will arrive here.</i>');
+  const failed = [err && `Telegram: ${err}`, waErr && `WhatsApp: ${waErr}`].filter(Boolean).join(' · ');
+  status(failed ? `Failed: ${failed}` : 'Test alert sent ✓ (alerts use the saved settings: click Save if you changed them)');
 };
 
 async function renderLog() {

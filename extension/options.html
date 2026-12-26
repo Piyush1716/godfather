@@ -70,6 +70,15 @@
   <label>Send a short "Watcher OK" message every <input type="number" id="healthMin" min="0"> minutes <span class="hint">(0 = off; problems are always reported)</span></label>
 </fieldset>
 
+<fieldset>
+  <h2 style="margin-top:0">WhatsApp (bought leads only)</h2>
+  <div class="hint">Optional, through <a href="https://console.green-api.com" target="_blank">GREEN-API</a>. Leave all four blank to turn it off. Copy the first three from your instance page.</div>
+  <label>API URL <input type="text" id="waUrl" placeholder="apiUrl"></label>
+  <label>Instance ID <input type="text" id="waId" placeholder="idInstance"></label>
+  <label>API token <input type="password" id="waToken" placeholder="apiTokenInstance"></label>
+  <label>Send to <input type="text" id="waChatId" placeholder="919876543210 or a group ID ending in @g.us"></label>
+</fieldset>
+
 <button id="save">Save</button><button id="test">Send test alert</button><span id="status"></span>
 
 <h2>Purchases</h2>

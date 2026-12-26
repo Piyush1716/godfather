@@ -24,7 +24,12 @@ export const DEFAULTS = {
   tgToken: '',
   tgChatId: '', // warnings, health pings, updates (and leads when tgLeadChatId is empty)
   tgLeadChatId: '', // lead alerts only, e.g. a team group
-  healthMin: 10, // "still running" message every N minutes; 0 = off
+  // GREEN-API, for WhatsApp messages about bought leads; clear all four to turn it off
+  waUrl: '',
+  waId: '',
+  waToken: '',
+  waChatId: '', // a phone number with country code, or a group ID ending in @g.us
+  healthMin: 0, // "still running" message every N minutes; 0 = off
   autoBuy: false, // click "Contact Buyer Now" on matching leads; spends credits, so off until the user turns it on
   buyHot: true,
   buyMedium: false,
@@ -289,6 +294,30 @@ export async function telegram(token, chatId, html, retried = false) {
     return j.description || `HTTP ${r.status}`;
   } catch {
     return 'could not reach Telegram';
+  }
+}
+
+// The Telegram HTML above, as WhatsApp's *bold* / _italic_ text.
+export const toWhatsApp = html => html
+  .replace(/<a href="([^"]*)">(.*?)<\/a>/g, '$2: $1')
+  .replace(/<\/?b>/g, '*').replace(/<\/?i>/g, '_').replace(/<[^>]+>/g, '')
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+
+// Returns '' when sent or when WhatsApp isn't set up, otherwise the error text.
+export async function whatsapp({ waUrl, waId, waToken, waChatId }, html) {
+  const fields = [waUrl, waId, waToken, waChatId];
+  if (!fields.some(Boolean)) return '';
+  if (!fields.every(Boolean)) return 'fill all four WhatsApp fields';
+  try {
+    const r = await fetch(`${waUrl.replace(/\/+$/, '')}/waInstance${waId}/sendMessage/${waToken}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chatId: waChatId.includes('@') ? waChatId : waChatId.replace(/\D/g, '') + '@c.us', message: toWhatsApp(html) }),
+      signal: AbortSignal.timeout(10_000), // the page reload waits for this
+    });
+    return r.ok ? '' : `HTTP ${r.status} ${(await r.text()).slice(0, 200)}`.trim();
+  } catch {
+    return 'could not reach GREEN-API';
   }
 }
 
