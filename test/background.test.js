@@ -103,6 +103,25 @@ test('several profiles: the first to claim a lead alerts and buys it; the daily 
   store.settings.autoBuy = false;
 });
 
+test('clicks with no answer count toward the daily limit and never switch auto-buy off', async () => {
+  claims.clear(); // earlier tests left shared purchases behind
+  Object.assign(store, { buyState: {}, buys: [], seen: { old: 1 } });
+  Object.assign(store.settings, { autoBuy: true, buyDailyCap: 10 });
+  helperOn = true;
+  store.lockSeen = false;
+  chrome.tabs.sendMessage = async (_tab, m) => (m.type === 'buy' ? { ok: true, how: 'id' } : 'ok');
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = (f, ms) => real(f, ms === 20_000 ? 0 : ms); // don't wait out the reply timeout
+  for (const id of ['90', '91', '92', '93']) {
+    await scan([[id, '1 min ago', '500 piece']]);
+    await new Promise(r => real(r, 20));
+  }
+  globalThis.setTimeout = real;
+  assert.deepEqual(store.buys.map(b => b.result), Array(4).fill('unconfirmed'));
+  assert.equal(store.settings.autoBuy, true);
+  assert.equal(store.buyState.count, 4);
+});
+
 // Last: it leaves the scan queue hanging on purpose.
 test('alerts already sent are remembered even if the worker dies mid-batch', async () => {
   sent = [];

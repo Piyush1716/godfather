@@ -179,6 +179,13 @@ export function buyBlock(lead, d, s, st, now) {
   return '';
 }
 
+// The answer's raw text, parsed as IndiaMART's page does it: a bare "401" is a status, and anything after "#99#" is dropped.
+export function parseBuyText(text) {
+  const t = String(text ?? '').trim();
+  if (/^40[0-3]/.test(t)) return { status: parseInt(t, 10) };
+  try { return JSON.parse(t.split('#99#')[0]); } catch { return null; }
+}
+
 // IndiaMART's answer to /blreact/contactBuyNow, read the way its own page reads it (see BuyLead bundle).
 export function readBuyReply(httpStatus, r) {
   const st = r && (r.status ?? r.STATUS ?? r.Status), code = r && (r.code ?? r.CODE ?? r.Code);
@@ -218,16 +225,16 @@ export function pickContact(reply) {
   return { contact, phone };
 }
 
-export const buyLabel = result => ({ bought: 'BOUGHT', missed: 'MISSED', wronglead: 'WRONG LEAD?' })[result] || 'NOT BOUGHT';
+export const buyLabel = result => ({ bought: 'BOUGHT', missed: 'MISSED', wronglead: 'WRONG LEAD?', unconfirmed: 'CLICKED, NOT CONFIRMED' })[result] || 'NOT BOUGHT';
 
 // Telegram message for one purchase attempt. r: { result, msg, bought?, contact?, phone? }
 export function formatBuy(lead, r, s, count) {
   const lines = [`<b>${buyLabel(r.result)}</b> · <b><u>${esc(lead.title)}</u></b>`];
-  if (r.result === 'bought' || r.bought) {
+  if (r.result === 'bought' || r.result === 'unconfirmed' || r.bought) {
     lines.push(`<b>Qty:</b> <code>${esc(lead.qty?.text || 'not given')}</code>`);
     for (const [k, v] of r.contact || []) lines.push(`<b>${esc(k)}:</b> ${esc(v)}`);
     if (r.phone) lines.push(`<a href="https://wa.me/${r.phone}"><b>WhatsApp the buyer</b></a>`);
-    lines.push(`<i>Bought today: ${count}/${s.buyDailyCap}</i>`);
+    lines.push(`<i>Used today: ${count}/${s.buyDailyCap}</i>`);
   }
   if (r.msg) lines.push(`<i>${esc(r.msg)}</i>`);
   lines.push(`<i>ID ${esc(lead.id)}</i>`);

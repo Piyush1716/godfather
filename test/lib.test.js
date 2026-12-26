@@ -153,7 +153,7 @@ test('version compare is numeric', () => {
   assert.equal(isNewer('0.2.1', '0.2.2'), false);
 });
 
-import { buyBlock, readBuyReply, pickContact, formatBuy } from '../extension/lib.js';
+import { buyBlock, parseBuyText, readBuyReply, pickContact, formatBuy } from '../extension/lib.js';
 
 test('"This might just be a catalog view" leads (ID ends in 99) are ignored', () => {
   const recent = extractBlData(readFileSync(new URL('../BuyLeads-recent.html', import.meta.url), 'utf8'));
@@ -195,6 +195,9 @@ test("IndiaMART's purchase answers are read the way its page reads them", () => 
   assert.equal(readBuyReply(500, null).result, 'error');
   assert.equal(readBuyReply(200, null).result, 'error');
   assert.equal(readBuyReply(200, { hello: 1 }).result, 'unknown');
+  assert.equal(readBuyReply(200, parseBuyText('{"Flag":1,"Status":"Success"}#99#x')).result, 'bought');
+  assert.equal(readBuyReply(200, parseBuyText('401')).result, 'loggedout');
+  assert.equal(parseBuyText('<html>'), null);
 });
 
 test('BOUGHT message shows whatever buyer details the reply holds', () => {
@@ -206,7 +209,7 @@ test('BOUGHT message shows whatever buyer details the reply holds', () => {
   const msg = formatBuy(lead, { result: 'bought', ...c }, DEFAULTS, 2);
   assert.match(msg, /^<b>BOUGHT<\/b>/);
   assert.match(msg, /wa\.me\/919876543210/);
-  assert.match(msg, /Bought today: 2\/5/);
+  assert.match(msg, /Used today: 2\/5/);
   assert.match(formatBuy(lead, { result: 'failed', msg: 'button <x>' }, DEFAULTS, 0), /^<b>NOT BOUGHT<\/b>[\s\S]*button &lt;x&gt;/);
 });
 

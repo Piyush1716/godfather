@@ -42,6 +42,7 @@ The setup also installs a small **profile lock helper**. With it, the first prof
    - **BOUGHT**: the buyer's details and a WhatsApp link.
    - **MISSED**: someone else got it first (IndiaMART's own reason is shown).
    - **NOT BOUGHT**: the bot couldn't complete it (the reason is shown). Nothing was spent.
+   - **CLICKED, NOT CONFIRMED**: the button was clicked but the watcher did not see IndiaMART's answer. The lead may well be bought (check your IndiaMART account), so it counts toward the daily limit.
 4. The **Purchases** table in the settings lists every attempt.
 5. A HOT or MEDIUM alert it doesn't buy says why: **Not auto-buying: …** (auto-buy off in that Chrome profile, paused, daily limit reached, or already buying another lead; it buys at most one lead per page load).
 

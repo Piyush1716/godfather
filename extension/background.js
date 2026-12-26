@@ -1,4 +1,4 @@
-import { DEFAULTS, normalizeLead, decide, formatAlert, formatHealth, nextDelay, telegram, esc, UPDATE_REPO, isNewer, buyBlock, readBuyReply, pickContact, formatBuy } from './lib.js';
+import { DEFAULTS, normalizeLead, decide, formatAlert, formatHealth, nextDelay, telegram, esc, UPDATE_REPO, isNewer, buyBlock, parseBuyText, readBuyReply, pickContact, formatBuy } from './lib.js';
 
 const BL_URL = 'https://seller.indiamart.com/bltxn/*';
 const get = async k => (await chrome.storage.local.get(k))[k];
@@ -145,9 +145,8 @@ async function attemptBuy(tab, lead) {
     if (click?.error === 'locked') return { result: 'limit', msg: 'IndiaMART is blocking purchases for now', until: click.retryAt };
     if (!click?.ok) return { result: 'failed', msg: click?.error || 'the BuyLeads tab did not answer' };
     const reply = await replied;
-    if (!reply) return { result: 'failed', how: click.how, msg: 'clicked, but IndiaMART did not answer within 20 s. A popup may have opened: check the BuyLeads tab.' };
-    let body = null;
-    try { body = JSON.parse(reply.text); } catch { /* reported as not understood */ }
+    if (!reply?.status) return { result: 'unconfirmed', how: click.how, msg: 'clicked, but the watcher did not see IndiaMART\'s answer. The lead may well be bought: check your IndiaMART account. Counted toward today\'s limit.' };
+    const body = parseBuyText(reply.text);
     const r = { ...readBuyReply(reply.status, body), how: click.how, body };
     if (reply.ofrid !== lead.id) {
       return { ...r, result: 'wronglead', bought: r.result === 'bought', msg: `IndiaMART was asked for lead ${reply.ofrid || '(unknown)'}, not ${lead.id}` };
@@ -162,19 +161,20 @@ async function buy(tab, lead, s) {
   const r = await attemptBuy(tab, lead);
   const st = await buyState();
   const now = Date.now();
-  const spent = r.result === 'bought' || r.bought;
+  // An unanswered click has usually bought the lead, so it counts against the daily limit.
+  const spent = r.result === 'bought' || r.result === 'unconfirmed' || r.bought;
   if (spent) {
     const n = (await ask('claim', `spent_${st.day}_${lead.id}`)) && (await ask('count', `spent_${st.day}_`))?.n;
     st.count = n || st.count + 1; // all profiles' purchases today, or this profile's without the helper
     Object.assign(r, pickContact(r.body));
   }
   let stop = '';
-  if (r.result === 'bought' || r.result === 'missed') st.fails = 0;
+  if (['bought', 'missed', 'unconfirmed'].includes(r.result)) st.fails = 0;
   else if (r.result === 'limit') st.pausedUntil = (r.until || now + 15 * 60_000) + 60_000;
   else if (r.result === 'nocredit') stop = 'out of credits';
   else if (r.result === 'loggedout') stop = 'IndiaMART logged you out';
   else if (r.result === 'wronglead') stop = 'it may have clicked the wrong lead';
-  else if (++st.fails >= 3) stop = '3 purchase attempts failed in a row';
+  else if ((st.fails = (st.fails || 0) + 1) >= 3) stop = '3 purchase attempts failed in a row';
 
   const { buys = [] } = await chrome.storage.local.get('buys');
   buys.unshift({ t: now, id: lead.id, title: lead.title, result: r.result, msg: r.msg, how: r.how || '' });
@@ -195,7 +195,7 @@ async function buy(tab, lead, s) {
     await warnChat(`<b>DAILY LIMIT REACHED</b> (${st.count}/${s.buyDailyCap}). No more auto-buys today; alerts continue.`);
   }
   // shortcut: one-time dump of IndiaMART's raw reply so the BOUGHT message can be tidied; remove once fields are known
-  if (spent && !st.rawSent && await once('note_rawreply')) {
+  if (spent && r.body && !st.rawSent && await once('note_rawreply')) {
     await chrome.storage.local.set({ buyState: { ...(await buyState()), rawSent: true } });
     await warnChat(`<b>FIRST PURCHASE: IndiaMART's raw reply</b> <i>(send this to the developer)</i>\n<pre>${esc(JSON.stringify(r.body).slice(0, 3500))}</pre>`);
   }
